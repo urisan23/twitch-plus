@@ -36,6 +36,6 @@ Repositorio `twitch-plus` en GitHub (https://github.com/urisan23/twitch-plus, ra
 - `node server.js --demo` y abrir `http://localhost:5173`. Los datos de ejemplo son deterministas.
 - Las llamadas reales a Twitch solo se han verificado en el PC del usuario.
 
-## Versión artifact (aparte)
+## Descartado
 
-Existe una copia publicada en claude.ai (artifact «Twitch Plus», slug `10480fc1-b0d2-4ff9-9e93-1a62ef53cec4`). Esa versión no puede llamar a Twitch: el usuario ejecuta un script recolector en la consola de twitch.tv y pega el JSON. No se sincroniza con este proyecto.
+- Versión como artifact de claude.ai: se probó y se eliminó el 10-12-2026. Un artifact no puede pedir datos a Twitch (la política de seguridad bloquea las peticiones a otros dominios), así que había que ejecutar un script a mano en twitch.tv y pegar los datos. El usuario prefiere solo la versión local; no la propongas de nuevo.

@@ -249,6 +249,7 @@ async function fetchChannelHelix(ch, since) {
 // Clips de ejemplo con su propio generador, para no cambiar el resto de los datos de ejemplo
 function demoClips(id, start, len) {
   let seed = Number(id) % 2147483646 + 1; const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  rnd(); rnd(); rnd(); // separa las secuencias de ids consecutivos
   const words = ['Qué jugada', 'No puede ser', 'El grito', 'Momento épico', 'Se le va la olla', 'La remontada', 'Fail legendario', 'Risas', 'El susto', 'Clip del año'];
   const n = Math.floor(rnd() * rnd() * 14);
   return Array.from({ length: n }, (_, k) => {
