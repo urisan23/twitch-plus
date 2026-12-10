@@ -361,7 +361,7 @@ async function vodComments(videoID, offset) {
 const running = new Set();
 const BACKFILL_WORKERS = 6; // tramos del VOD que se revisan a la vez
 // Twitch corta las ráfagas (devuelve páginas vacías, sin error), así que todas las revisiones comparten un ritmo
-const VOD_RPS = 3; // parecido a una persona que mira el chat de un VOD a saltos
+const VOD_RPS = 5; // punto medio: rápido, pero sin las ráfagas que Twitch corta
 const THROTTLE_WAIT_MS = 30000; // espera si Twitch frena: 30 s, 60 s, 90 s… para todas las revisiones
 let vodNext = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
