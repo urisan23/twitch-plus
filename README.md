@@ -2,7 +2,7 @@
 
 Twitch Plus es una parrilla tipo guía de TV con los VODs de tus canales favoritos de Twitch.
 
-- **Vista Día**: una fila por canal y un eje de horas que se ajusta a las horas con directos. El día va de 4:00 a 4:00 del día siguiente, así que los directos de madrugada cuentan en el día en que empezaron. Cada directo es un bloque con su título, dividido en segmentos de color según el juego o la categoría. Al hacer clic en un segmento se abre el VOD en otra pestaña **justo en el minuto en que empieza ese juego**.
+- **Vista Día**: una fila por canal y un eje de horas que se ajusta a las horas con directos. El día va de 4:00 a 4:00 del día siguiente, así que los directos de madrugada cuentan en el día en que empezaron. Cada directo es un bloque con su título, dividido en segmentos de color según el juego o la categoría. Al hacer clic en un segmento se abre el VOD en otra pestaña **justo en el minuto en que empieza ese juego**. Si el directo tiene clips, un botón junto al título muestra cuántos hay y abre la lista ordenada por visualizaciones, con la duración y el enlace a cada clip.
 - **Vista Últimas 2 semanas**: tabla de canales × días con las horas emitidas, una minifranja de 4:00 a 4:00 coloreada por categoría y la categoría principal. Al hacer clic en una celda vas a ese día en la parrilla.
 
 ## Requisitos
@@ -50,6 +50,7 @@ Los datos se guardan en caché 10 minutos. El botón «Actualizar» fuerza una r
 ## Limitaciones
 
 - Solo aparecen los directos que tienen VOD guardado. Si un streamer tiene los VODs desactivados o ya han caducado (Twitch los guarda unos 7 días en cuentas normales y unos 60 en afiliados o socios con Turbo/Prime), no saldrán.
+- Twitch solo deja ver, sin iniciar sesión, los 100 clips más vistos del canal en el último día, semana y mes, más hasta 100 clips de cada VOD. En directos con muchísimos clips puede faltar alguno de los menos vistos.
 - Si un VOD no tiene capítulos, se muestra entero con la categoría principal del vídeo.
 - Las horas se muestran en la zona horaria de tu navegador. Un directo que sigue después de las 4:00 aparece partido entre los dos días, marcado con ↤ / ↦.
 - Puedes cambiar de día con Alt + ← / →.

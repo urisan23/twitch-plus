@@ -84,7 +84,7 @@ td.today .cell{box-shadow:inset 0 0 0 2px var(--acc)}
 /* ---- editor de canales ---- */
 dialog{width:min(560px,94vw);max-height:88vh;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);box-shadow:0 20px 60px #0008}
 dialog::backdrop{background:#05061099}
-dialog form{display:flex;flex-direction:column;max-height:88vh}
+dialog form,dialog .dlg{display:flex;flex-direction:column;max-height:88vh}
 dialog h2{margin:0;padding:16px 20px 4px;font-size:22px;font-stretch:80%;font-weight:800}
 .hint{margin:0;padding:0 20px 12px;color:var(--mute);font-size:13px}
 #chList{list-style:none;margin:0;padding:0 20px;overflow:auto;flex:1;counter-reset:n}
@@ -101,6 +101,27 @@ dialog h2{margin:0;padding:16px 20px 4px;font-size:22px;font-stretch:80%;font-we
 .add input{flex:1;font:inherit;font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:38px;padding:0 12px}
 .err{margin:0;padding:8px 20px 0;color:var(--live);font-size:13px;min-height:1.4em}
 .acts{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px}
+/* ---- clips ---- */
+.clipbtn{position:absolute;top:0;right:0;z-index:2;height:22px;min-height:0;display:flex;align-items:center;gap:4px;padding:0 7px;border:0;border-left:1px solid #0003;border-radius:0 8px 0 6px;background:var(--acc);color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.clipbtn:hover{filter:brightness(1.15)}
+.clipbtn svg{width:13px;height:13px;flex:none}
+#clipDlg{width:min(720px,96vw)}
+.dhead{display:flex;align-items:flex-start;gap:12px;padding-right:16px}
+.dhead>div{flex:1}
+.dhead button{margin-top:14px;min-height:34px}
+#clipList{list-style:none;margin:0;padding:0 20px 16px;overflow:auto;flex:1}
+#clipList li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.crank{width:2.5ch;flex:none;padding-top:2px;text-align:right;color:var(--mute);font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.cthumb{position:relative;flex:none;width:136px;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:var(--line);display:block}
+.cthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.cdur{position:absolute;right:4px;bottom:4px;padding:1px 5px;border-radius:4px;background:#000c;color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.cinfo{flex:1;display:flex;flex-direction:column;gap:3px}
+.ctitle{color:var(--ink);font-weight:700;text-decoration:none;line-height:1.25}
+.ctitle:hover{text-decoration:underline;color:var(--acc)}
+.cviews{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.cmeta{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.cmeta a{color:inherit}
+@media(max-width:600px){.cthumb{width:96px}.crank{display:none}}
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
 @media(max-width:600px){:root{--chw:118px}.ch img,.ch .av{width:28px;height:28px}.ch .nm{font-size:14px}.meta{margin-left:0;width:100%}h1{font-size:22px}}
 @media(prefers-reduced-motion:reduce){.seg{transition:none}}
@@ -128,6 +149,15 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:
   <span class="meta" id="meta">Cargando…</span>
 </header>
 <main id="main"><p class="msg">Cargando datos de Twitch…</p></main>
+<dialog id="clipDlg" aria-labelledby="clipTitle">
+  <div class="dlg">
+    <div class="dhead">
+      <div><h2 id="clipTitle">Clips</h2><p class="hint" id="clipSub"></p></div>
+      <button type="button" id="clipClose" aria-label="Cerrar">✕</button>
+    </div>
+    <ol id="clipList"></ol>
+  </div>
+</dialog>
 <dialog id="chDlg" aria-labelledby="chTitle">
   <form method="dialog" id="chForm">
     <h2 id="chTitle">Canales</h2>
@@ -154,6 +184,8 @@ const PALETTE = ['#7b3fe4','#d1495b','#0f8b8d','#c27c0e','#2f6fd6','#b5179e','#2
 const FIXED = {'just chatting':'#5d5674','charlando':'#5d5674'};
 const DAY_H = 4; // el «día» va de las 4:00 a las 4:00 del día siguiente
 let data = null, view = 'day', day = logicalToday(), pxh = 120;
+let clipSets = []; // clips de cada bloque de la vista Día, para el botón «clips»
+const CLIP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6.5 6v4l3.5-2z" fill="currentColor"/></svg>';
 try { pxh = +localStorage.getItem('pxh') || 120; $('zoom').value = String(pxh); } catch (e) {}
 
 function logicalToday(){ return startOfDay(new Date(Date.now() - DAY_H*HOUR)); }
@@ -208,6 +240,7 @@ function renderDay(){
   const chw = $('main').querySelector('.ch')?.offsetWidth || parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chw')) || 176;
   const P = Math.max(pxh, ($('main').clientWidth - chw - 2) / (h1-h0)); // si sobra espacio, se estira
   const W = (h1-h0)*P, games = new Map();
+  clipSets = [];
   const ticks = Array.from({length:h1-h0}, (_,i) => `<div class="tick" style="left:${i*P}px">${String(new Date(o + i*HOUR).getHours()).padStart(2,'0')}:00</div>`).join('');
   // Orden: por hora del primer directo del día; los canales sin VOD, al final
   const order = data.channels.map((ch, ci) => ci)
@@ -227,7 +260,19 @@ function renderDay(){
         return `<a class="seg${qi ? '' : ' first'}" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(tip)}" style="left:${l}px;width:${w}px;--c:${col}">${img}<span class="t">${w>34?`<span class="g">${esc(name)}</span>`:''}${w>70?`<span class="h">${hm(q.s0)}–${hm(q.s1)}</span>`:''}</span></a>`;
       }).join('');
       const tip = `${p.v.title}\n${new Date(p.vs).toLocaleString('es-ES')} · ${dur(p.v.length)}`;
-      return `<div class="stream" style="left:${left}px;width:${width}px"><a class="stitle" href="${esc(p.v.url)}?t=${tParam((p.c0-p.vs)/1000)}" target="_blank" rel="noopener" title="${esc(tip)}">${cont}${esc(p.v.title)}${more}</a>${segs}</div>`;
+      // Clips de este bloque: los que empiezan dentro del trozo del directo que se ve en este día
+      const cl = (p.v.clips || []).filter(c => {
+        const t = c.offset == null ? (p.vs >= a ? p.vs : -Infinity) : p.vs + c.offset*1000;
+        return t >= p.c0 && (t < p.c1 || p.c1 === p.ve);
+      });
+      let cbtn = '', pad = '';
+      if (cl.length) {
+        const k = clipSets.push({ p, clips: cl }) - 1;
+        const txt = width > 150 ? `${cl.length} clip${cl.length > 1 ? 's' : ''}` : String(cl.length);
+        cbtn = `<button type="button" class="clipbtn" data-clips="${k}" aria-label="Ver ${cl.length} clip${cl.length > 1 ? 's' : ''} de este directo" title="Ver los clips de este directo">${CLIP_ICON}${txt}</button>`;
+        pad = ` style="padding-right:${txt.length * 8 + 30}px"`;
+      }
+      return `<div class="stream" style="left:${left}px;width:${width}px"><a class="stitle" href="${esc(p.v.url)}?t=${tParam((p.c0-p.vs)/1000)}" target="_blank" rel="noopener" title="${esc(tip)}"${pad}>${cont}${esc(p.v.title)}${more}</a>${cbtn}${segs}</div>`;
     }).join('');
     const nowLine = now >= o && now < oEnd ? `<div class="now" style="left:${(now-o)/HOUR*P}px"></div>` : '';
     const empty = ch.error ? `<span class="empty">Error: ${esc(ch.error)}</span>` : (!ps.length ? `<span class="empty">Sin directos este día</span>` : '');
@@ -305,14 +350,40 @@ $('pick').onchange = (e) => { if (e.target.value) go(() => day = fromYmd(e.targe
 $('zoom').onchange = (e) => { pxh = +e.target.value; try { localStorage.setItem('pxh', pxh); } catch (err) {} render(); };
 $('refresh').onclick = () => load(true);
 $('main').addEventListener('click', (e) => {
+  const cb = e.target.closest('.clipbtn'); if (cb) { openClips(clipSets[+cb.dataset.clips], cb); return; }
   const c = e.target.closest('.cell'); if (c) go(() => { view = 'day'; day = fromYmd(c.dataset.day); });
 });
 document.addEventListener('keydown', (e) => {
-  if (view !== 'day' || $('chDlg').open || e.target.matches('input,select')) return;
+  if (view !== 'day' || $('chDlg').open || $('clipDlg').open || e.target.matches('input,select')) return;
   if (e.key === 'ArrowLeft' && e.altKey) $('prev').click();
   if (e.key === 'ArrowRight' && e.altKey) $('next').click();
 });
 window.addEventListener('hashchange', () => { readHash(); render(); });
+
+// ---------- lista de clips ----------
+const mmss = (sec) => { sec = Math.round(sec); return `${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`; };
+function openClips(set, from){
+  if (!set) return;
+  const { p, clips } = set;
+  const part = p.vs < p.c0 || p.ve > p.c1 ? ' (la parte de este día)' : '';
+  $('clipTitle').textContent = `${clips.length} clip${clips.length > 1 ? 's' : ''} · ${p.v.title}`;
+  $('clipSub').textContent = `${new Date(p.vs).toLocaleDateString('es-ES',{weekday:'long', day:'numeric', month:'long'})}, ${hm(p.vs)}–${hm(p.ve)}${part}. Ordenados por visualizaciones.`;
+  $('clipList').innerHTML = clips.map((c, i) => {
+    const at = c.offset == null ? null : p.vs + c.offset*1000;
+    const vod = c.offset == null ? '' : ` · <a href="${esc(p.v.url)}?t=${tParam(c.offset)}" target="_blank" rel="noopener">ver en el VOD</a>`;
+    return `<li><span class="crank">${i+1}</span>
+      <a class="cthumb" href="${esc(c.url)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : ''}<span class="cdur">${mmss(c.duration)}</span></a>
+      <div class="cinfo"><a class="ctitle" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || 'Clip sin título')}</a>
+      <span class="cviews">${(c.views||0).toLocaleString('es-ES')} visualizaciones · ${mmss(c.duration)}</span>
+      <span class="cmeta">${at ? `a las ${hm(at)} (a ${dur(c.offset)} del inicio)` : ''}${c.by ? ` · clip de ${esc(c.by)}` : ''}${vod}</span></div></li>`;
+  }).join('');
+  $('clipDlg').returnFocus = from;
+  $('clipDlg').showModal();
+  $('clipList').scrollTop = 0;
+}
+$('clipClose').onclick = () => $('clipDlg').close();
+$('clipDlg').addEventListener('click', (e) => { if (e.target === $('clipDlg')) $('clipDlg').close(); }); // clic fuera cierra
+$('clipDlg').addEventListener('close', () => $('clipDlg').returnFocus?.focus());
 
 // ---------- editor de canales ----------
 let edit = [];

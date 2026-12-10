@@ -78,7 +78,8 @@ function readBody(req, max = 64 * 1024) {
 }
 
 // ---------- GQL (no necesita credenciales; da categorías por capítulo) ----------
-async function gql(query, variables) {
+// loose: devuelve lo que haya llegado aunque alguna parte de la consulta dé error
+async function gql(query, variables, loose = false) {
   const r = await fetch('https://gql.twitch.tv/gql', {
     method: 'POST',
     headers: { 'Client-ID': GQL_CLIENT_ID, 'Content-Type': 'text/plain;charset=UTF-8' },
@@ -87,7 +88,7 @@ async function gql(query, variables) {
   const txt = await r.text();
   if (!r.ok) throw new Error(`GQL HTTP ${r.status}: ${txt.slice(0, 200)}`);
   const j = JSON.parse(txt);
-  if (j.errors && j.errors.length) throw new Error('GQL: ' + j.errors.map((e) => e.message).join('; '));
+  if (j.errors && j.errors.length && !(loose && j.data)) throw new Error('GQL: ' + j.errors.map((e) => e.message).join('; '));
   return j.data;
 }
 
@@ -120,6 +121,47 @@ async function chaptersFor(ids) {
   return out;
 }
 
+// ---------- clips ----------
+// Twitch no deja paginar clips sin token de integridad, así que se juntan dos fuentes sin repetir:
+//  - los 100 clips más vistos del canal del último día, semana y mes (ordenados por visualizaciones)
+//  - hasta 100 clips de cada VOD (Video.clips, sin orden)
+const CLIP = 'id title viewCount durationSeconds createdAt url thumbnailURL(width: 260, height: 147) videoOffsetSeconds curator { displayName }';
+const PERIODS = ['LAST_DAY', 'LAST_WEEK', 'LAST_MONTH'];
+
+async function clipsFor(login, videoIds) {
+  const want = new Set(videoIds), all = new Map();
+  const add = (edges, vid) => {
+    for (const e of edges || []) {
+      const n = e && e.node, v = vid || (n && n.video && n.video.id);
+      if (!n || !want.has(v) || all.has(n.id)) continue;
+      all.set(n.id, {
+        video: v, title: n.title, url: n.url, views: n.viewCount || 0, duration: n.durationSeconds || 0,
+        created: n.createdAt, offset: n.videoOffsetSeconds ?? null, thumb: n.thumbnailURL || null,
+        by: (n.curator && n.curator.displayName) || null,
+      });
+    }
+  };
+  if (!want.size) return {};
+  try {
+    const q = `query($login: String!) { user(login: $login) { ${PERIODS.map((p) =>
+      `${p.toLowerCase()}: clips(first: 100, criteria: { period: ${p}, sort: VIEWS_DESC }) { edges { node { ${CLIP} video { id } } } }`).join('\n')} } }`;
+    const d = await gql(q, { login }, true);
+    for (const p of PERIODS) add(d && d.user && d.user[p.toLowerCase()] && d.user[p.toLowerCase()].edges);
+  } catch (e) { console.error(`[${login}] clips del canal:`, e.message); }
+  for (let i = 0; i < videoIds.length; i += 8) {
+    const part = videoIds.slice(i, i + 8);
+    try {
+      const q = `query { ${part.map((id, k) => `v${k}: video(id: "${String(id).replace(/\D/g, '')}") { clips(first: 100) { edges { node { ${CLIP} } } } }`).join('\n')} }`;
+      const d = await gql(q, {}, true);
+      part.forEach((id, k) => add(d && d[`v${k}`] && d[`v${k}`].clips && d[`v${k}`].clips.edges, id));
+    } catch (e) { console.error(`[${login}] clips de VODs:`, e.message); }
+  }
+  const out = {};
+  for (const c of all.values()) { const { video, ...rest } = c; (out[video] = out[video] || []).push(rest); }
+  for (const k in out) out[k].sort((a, b) => b.views - a.views);
+  return out;
+}
+
 function buildSegments(lengthSec, game, moments) {
   const g = (x) => (x ? { name: x.displayName, box: x.boxArtURL || null } : null);
   const nodes = ((moments && moments.edges) || []).map((e) => e.node)
@@ -143,7 +185,10 @@ async function fetchChannelGQL(ch, since) {
   const u = d.user;
   if (!u) throw new Error('Canal no encontrado');
   const nodes = u.videos.edges.map((e) => e.node).filter((v) => new Date(v.publishedAt).getTime() >= since);
-  const extra = withMoments ? {} : await chaptersFor(nodes.map((v) => v.id));
+  const [extra, clips] = await Promise.all([
+    withMoments ? {} : chaptersFor(nodes.map((v) => v.id)),
+    clipsFor(ch.login, nodes.map((v) => v.id)),
+  ]);
   return {
     ...ch,
     displayName: u.displayName, avatar: u.profileImageURL,
@@ -153,6 +198,7 @@ async function fetchChannelGQL(ch, since) {
       id: v.id, title: v.title, start: v.publishedAt, length: v.lengthSeconds,
       url: `https://www.twitch.tv/videos/${v.id}`,
       segments: buildSegments(v.lengthSeconds, v.game, withMoments ? v.moments : extra[v.id]),
+      clips: clips[v.id] || [],
     })),
   };
 }
@@ -184,17 +230,33 @@ async function fetchChannelHelix(ch, since) {
   const vids = (await helix(`videos?user_id=${u.id}&type=archive&first=100`)).data
     .filter((v) => new Date(v.created_at).getTime() >= since);
   const live = (await helix('streams?user_id=' + u.id)).data.length > 0;
-  const chap = await chaptersFor(vids.map((v) => v.id)); // intenta categorías vía GQL
+  const [chap, clips] = await Promise.all([ // intenta categorías y clips vía GQL
+    chaptersFor(vids.map((v) => v.id)),
+    clipsFor(ch.login, vids.map((v) => v.id)),
+  ]);
   return {
     ...ch, displayName: u.display_name, avatar: u.profile_image_url, live,
     videos: vids.map((v) => {
       const len = durSec(v.duration);
-      return { id: v.id, title: v.title, start: v.created_at, length: len, url: v.url, segments: buildSegments(len, null, chap[v.id]) };
+      return { id: v.id, title: v.title, start: v.created_at, length: len, url: v.url, segments: buildSegments(len, null, chap[v.id]), clips: clips[v.id] || [] };
     }),
   };
 }
 
 // ---------- demo ----------
+// Clips de ejemplo con su propio generador, para no cambiar el resto de los datos de ejemplo
+function demoClips(id, start, len) {
+  let seed = Number(id) % 2147483646 + 1; const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  const words = ['Qué jugada', 'No puede ser', 'El grito', 'Momento épico', 'Se le va la olla', 'La remontada', 'Fail legendario', 'Risas', 'El susto', 'Clip del año'];
+  const n = Math.floor(rnd() * rnd() * 14);
+  return Array.from({ length: n }, (_, k) => {
+    const offset = Math.floor(rnd() * Math.max(1, len - 60));
+    const slug = `Demo${id}${k}`;
+    return { title: `${words[Math.floor(rnd() * words.length)]} ${k + 1}`, url: `https://www.twitch.tv/clip/${slug}`, views: Math.floor(rnd() ** 3 * 20000),
+      duration: 5 + Math.floor(rnd() * 55), created: new Date(start + offset * 1000).toISOString(), offset, thumb: null, by: 'espectador' + Math.floor(rnd() * 100) };
+  }).sort((a, b) => b.views - a.views);
+}
+
 function demoData(channels) {
   const games = ['Just Chatting', 'League of Legends', 'Minecraft', 'Valorant', 'GTA V', 'EA Sports FC 26', 'Fortnite', 'Counter-Strike', 'Elden Ring', 'Teamfight Tactics', 'Pokémon', 'Charlando con la comunidad'];
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -214,7 +276,7 @@ function demoData(channels) {
         segs.push({ offset: off, duration: dur, game: { name: gname, box: null } }); off += dur;
       }
       const id = String(2000000000 + ci * 1000 + d);
-      videos.push({ id, title: `Directo de ${ch.login} — ${segs.map((s) => s.game.name).join(' + ')}`, start: start.toISOString(), length: len, url: `https://www.twitch.tv/videos/${id}`, segments: segs });
+      videos.push({ id, title: `Directo de ${ch.login} — ${segs.map((s) => s.game.name).join(' + ')}`, start: start.toISOString(), length: len, url: `https://www.twitch.tv/videos/${id}`, segments: segs, clips: demoClips(id, start.getTime(), len) });
     }
     return { ...ch, displayName: ch.login, avatar: null, live: false, videos };
   });
