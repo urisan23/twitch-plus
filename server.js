@@ -10,6 +10,8 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = Number(process.env.PORT) || 5173;
+// Solo desde este PC. Para abrirlo a la red local: HOST=0.0.0.0 (multiplica las peticiones a Twitch si lo usan otros)
+const HOST = process.env.HOST || '127.0.0.1';
 const DEMO = process.argv.includes('--demo');
 const DAYS = 14;
 const CACHE_MS = 10 * 60 * 1000;
@@ -348,6 +350,7 @@ async function vodComments(videoID, offset) {
     body: JSON.stringify([{ operationName: 'VideoCommentsByOffsetOrCursor', variables: { videoID, contentOffsetSeconds: offset },
       extensions: { persistedQuery: { version: 1, sha256Hash: VOD_COMMENTS_HASH } } }]),
   });
+  if (r.status === 429) return null; // Twitch está frenando
   if (!r.ok) throw new Error('chat del VOD: HTTP ' + r.status);
   const j = (await r.json())[0] || {};
   const c = j.data && j.data.video && j.data.video.comments;
@@ -358,7 +361,8 @@ async function vodComments(videoID, offset) {
 const running = new Set();
 const BACKFILL_WORKERS = 6; // tramos del VOD que se revisan a la vez
 // Twitch corta las ráfagas (devuelve páginas vacías, sin error), así que todas las revisiones comparten un ritmo
-const VOD_RPS = 8;
+const VOD_RPS = 3; // parecido a una persona que mira el chat de un VOD a saltos
+const THROTTLE_WAIT_MS = 30000; // espera si Twitch frena: 30 s, 60 s, 90 s… para todas las revisiones
 let vodNext = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function pace() {
@@ -392,11 +396,14 @@ async function backfill(channel, videoId, startMs, untilMs) {
       await pace();
       const nodes = await vodComments(videoId, part.o);
       st.pages++;
-      if (!nodes.length) {
-        // Vacío de verdad solo al final del VOD; a mitad suele ser Twitch frenando: se espera y se reintenta
-        if (part.o >= st.end - 120) { part.o = part.to; break; }
-        if (++empty > 4) throw new Error('Twitch está limitando las consultas; vuelve a intentarlo en un rato');
-        await sleep(3000 * empty);
+      if (!nodes || !nodes.length) {
+        // Vacío de verdad solo al final del VOD; a mitad (o un 429) es Twitch frenando:
+        // se para todo un rato, cada vez más, y se reintenta
+        if (nodes && part.o >= st.end - 120) { part.o = part.to; break; }
+        if (++empty > 3) throw new Error('Twitch está limitando las consultas; vuelve a intentarlo más tarde');
+        const until = Date.now() + THROTTLE_WAIT_MS * empty;
+        vodNext = Math.max(vodNext, until); st.waitUntil = Math.max(st.waitUntil || 0, until);
+        await pace();
         continue;
       }
       empty = 0;
@@ -425,7 +432,8 @@ const bfInfo = (videoId, start) => {
   const bf = vips.backfills[videoId];
   if (!bf || !bf.parts) return null;
   const covered = bf.parts.reduce((n, p) => n + Math.max(0, Math.min(p.o, p.to) - p.from), 0);
-  return { status: running.has(videoId) ? 'running' : bf.status, covered, total: bf.end, coveredUntil: start + covered * 1000, pages: bf.pages, error: bf.error || null };
+  return { status: running.has(videoId) ? 'running' : bf.status, covered, total: bf.end, coveredUntil: start + covered * 1000, pages: bf.pages, error: bf.error || null,
+    waitUntil: bf.waitUntil > Date.now() ? bf.waitUntil : null };
 };
 
 // VOD ya terminado: no se escuchó entero, así que su chat se recorre solo cuando se pide (puede tardar)
@@ -580,7 +588,7 @@ http.createServer(async (req, res) => {
 }).on('error', (e) => {
   if (e.code === 'EADDRINUSE') { console.log(`Ya hay un servidor activo en el puerto ${PORT}.`); process.exit(0); }
   throw e;
-}).listen(PORT, () => {
-  console.log(`Twitch Plus ${DEMO ? '(DEMO) ' : ''}en http://localhost:${PORT}`);
+}).listen(PORT, HOST, () => {
+  console.log(`Twitch Plus ${DEMO ? '(DEMO) ' : ''}en http://localhost:${PORT}${HOST === '127.0.0.1' ? '' : ` (escuchando en ${HOST})`}`);
   if (!DEMO) { loadVips(); chat.sync(); }
 });

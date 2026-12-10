@@ -3,7 +3,7 @@
 Twitch Plus es una parrilla tipo guía de TV con los VODs de tus canales favoritos de Twitch.
 
 - **Vista Día**: una fila por canal y un eje de horas que se ajusta a las horas con directos. El día va de 4:00 a 4:00 del día siguiente, así que los directos de madrugada cuentan en el día en que empezaron. Cada directo es un bloque con su título, dividido en segmentos de color según el juego o la categoría. Al hacer clic en un segmento se abre el VOD en otra pestaña **justo en el minuto en que empieza ese juego**. Si el directo tiene clips, un botón junto al título muestra cuántos hay y abre la lista ordenada por visualizaciones, con la duración y el enlace a cada clip.
-- **Check VIPs**: un botón abajo a la derecha de cada directo abre los mensajes que han escrito en el chat las cuentas verificadas (normalmente otros streamers; los bots verificados no cuentan). En los directos en curso, el servidor escucha el chat de tus canales en tiempo real. En los ya terminados, el chat del VOD se revisa al pulsar el botón: un directo largo tarda un par de minutos y la ventana muestra el progreso. La segunda vez ya sale al momento. Los mensajes se guardan en `vips.json`, que no se sube a git.
+- **Check VIPs**: un botón abajo a la derecha de cada directo abre los mensajes que han escrito en el chat las cuentas verificadas (normalmente otros streamers; los bots verificados no cuentan). En los directos en curso, el servidor escucha el chat de tus canales en tiempo real. En los ya terminados, el chat del VOD se revisa al pulsar el botón: un directo largo tarda unos 4–5 minutos (va despacio a propósito, para no saturar a Twitch) y la ventana muestra el progreso. La segunda vez ya sale al momento. Los mensajes se guardan en `vips.json`, que no se sube a git.
 - **Vista Últimas 2 semanas**: tabla de canales × días con las horas emitidas, una minifranja de 4:00 a 4:00 coloreada por categoría y la categoría principal. Al hacer clic en una celda vas a ese día en la parrilla.
 
 ## Requisitos
@@ -60,7 +60,7 @@ Los datos se guardan en caché 10 minutos. El botón «Actualizar» fuerza una r
 
 ## Abrirla desde un marcador
 
-Un marcador no puede arrancar el servidor, así que lo mejor es que el servidor arranque solo al iniciar sesión (apenas consume nada mientras espera). Después guarda `http://localhost:5173` en marcadores. Cada vez que abres la página, se descargan datos nuevos de Twitch.
+Un marcador no puede arrancar el servidor, así que lo mejor es que el servidor arranque solo al iniciar sesión (apenas consume nada mientras espera). Después guarda `http://localhost:5173` en marcadores. Al abrir la página se usan los datos de los últimos 10 minutos si los hay; «Actualizar» los descarga de nuevo. El servidor solo acepta conexiones desde este PC (para abrirlo a la red local: variable `HOST=0.0.0.0`).
 
 - **Windows:** doble clic en `arranque\windows-instalar.bat` (usa `twitch-plus.vbs`, que debe estar en la misma carpeta). Para quitarlo: `arranque\windows-desinstalar.bat`. Más detalles en [arranque/README.md](arranque/README.md).
 

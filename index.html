@@ -447,7 +447,8 @@ async function loadVips(){
     const notes = [];
     if (!j.live) {
       const total = bf && bf.total ? bf.total : (j.end - j.start) / 1000, done = bf ? Math.min(total, bf.covered) : 0;
-      if (!bf || busy) notes.push(`Revisando el chat del VOD… ${dur(done)} de ${dur(total)} (${Math.floor(done / Math.max(1, total) * 100)} %). Puede tardar un poco.`);
+      if (bf && bf.waitUntil) notes.push(`Twitch está frenando las consultas: se reanuda a las ${hm(bf.waitUntil)}. Revisado ${dur(done)} de ${dur(total)}.`);
+      else if (!bf || busy) notes.push(`Revisando el chat del VOD… ${dur(done)} de ${dur(total)} (${Math.floor(done / Math.max(1, total) * 100)} %). Puede tardar unos minutos.`);
       else if (bf.status === 'done') notes.push('Revisado todo el chat del directo.');
       else if (bf.status === 'error') notes.push(`No se pudo revisar el chat del VOD${bf.error ? ': ' + bf.error : ''}.`);
       else notes.push(`Solo se ha podido revisar el chat hasta ${dur(done)} de ${dur(total)} (límite de consultas).`);
@@ -558,7 +559,7 @@ $('chSave').onclick = async () => {
 };
 $('editCh').onclick = openEditor;
 
-readHash(); render(); load(true); // datos frescos cada vez que se abre la página
+readHash(); render(); load(false); // usa lo que el servidor tenga de los últimos 10 min; «Actualizar» pide datos nuevos
 setInterval(() => { if (view === 'day') render(); }, 5*60*1000);
 }
 </script>
