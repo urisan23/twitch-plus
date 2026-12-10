@@ -3,3 +3,6 @@ channels.json
 channels.json.tmp
 node_modules/
 .claude/settings.local.json
+# Mensajes de cuentas verificadas guardados por el servidor
+vips.json
+vips.json.tmp

@@ -3,6 +3,7 @@
 Twitch Plus es una parrilla tipo guía de TV con los VODs de tus canales favoritos de Twitch.
 
 - **Vista Día**: una fila por canal y un eje de horas que se ajusta a las horas con directos. El día va de 4:00 a 4:00 del día siguiente, así que los directos de madrugada cuentan en el día en que empezaron. Cada directo es un bloque con su título, dividido en segmentos de color según el juego o la categoría. Al hacer clic en un segmento se abre el VOD en otra pestaña **justo en el minuto en que empieza ese juego**. Si el directo tiene clips, un botón junto al título muestra cuántos hay y abre la lista ordenada por visualizaciones, con la duración y el enlace a cada clip.
+- **Check VIPs**: en los directos que están en curso, un botón abajo a la derecha del bloque abre los mensajes que han escrito en el chat las cuentas verificadas (normalmente otros streamers). El servidor escucha el chat de tus canales todo el tiempo que está encendido. Lo que se dijo antes de que empezara a escuchar lo busca en el VOD del directo. Los mensajes se guardan en `vips.json`, que no se sube a git.
 - **Vista Últimas 2 semanas**: tabla de canales × días con las horas emitidas, una minifranja de 4:00 a 4:00 coloreada por categoría y la categoría principal. Al hacer clic en una celda vas a ese día en la parrilla.
 
 ## Requisitos

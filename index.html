@@ -105,6 +105,25 @@ dialog h2{margin:0;padding:16px 20px 4px;font-size:22px;font-stretch:80%;font-we
 .clipbtn{position:absolute;top:0;right:0;z-index:2;height:22px;min-height:0;display:flex;align-items:center;gap:4px;padding:0 7px;border:0;border-left:1px solid #0003;border-radius:0 8px 0 6px;background:var(--acc);color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .clipbtn:hover{filter:brightness(1.15)}
 .clipbtn svg{width:13px;height:13px;flex:none}
+.vipbtn{position:absolute;right:5px;bottom:5px;z-index:2;min-height:0;height:24px;display:flex;align-items:center;gap:3px;padding:0 7px 0 6px;border:1px solid #fff6;border-radius:12px;background:#000a;color:#fff;font-size:11px;font-weight:800;letter-spacing:.02em;box-shadow:0 1px 4px #0006}
+.vipbtn:hover{background:var(--acc);border-color:var(--acc)}
+.vipbtn svg{width:13px;height:13px;flex:none}
+.vipbtn small{font-size:10px;line-height:1}
+#vipDlg{width:min(640px,96vw)}
+.vipwho{display:flex;flex-wrap:wrap;gap:6px;padding:0 20px 10px}
+.vipwho a{display:inline-flex;gap:5px;align-items:center;padding:3px 9px;border:1px solid var(--line);border-radius:999px;color:var(--ink);text-decoration:none;font-size:13px;font-weight:700}
+.vipwho a:hover{border-color:var(--acc)}
+.vipwho b{color:var(--mute);font-weight:700;font-variant-numeric:tabular-nums}
+#vipList{list-style:none;margin:0;padding:0 20px 16px;overflow:auto;flex:1}
+#vipList li{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;padding:9px 0;border-top:1px solid var(--line)}
+#vipList time{grid-row:span 2;padding-top:1px;color:var(--mute);font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+#vipList .vu{font-weight:800;text-decoration:none}
+#vipList .vu:hover{text-decoration:underline}
+#vipList svg{width:13px;height:13px;vertical-align:-2px;margin-left:3px;color:var(--acc)}
+#vipList .vm{overflow-wrap:anywhere}
+#vipList .vl{grid-column:2;font-size:12px;color:var(--mute)}
+#vipList .vl a{color:inherit}
+.vipnote{margin:0;padding:0 20px 10px;color:var(--mute);font-size:13px}
 #clipDlg{width:min(720px,96vw)}
 .dhead{display:flex;align-items:flex-start;gap:12px;padding-right:16px}
 .dhead>div{flex:1}
@@ -149,6 +168,17 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:
   <span class="meta" id="meta">Cargando…</span>
 </header>
 <main id="main"><p class="msg">Cargando datos de Twitch…</p></main>
+<dialog id="vipDlg" aria-labelledby="vipTitle">
+  <div class="dlg">
+    <div class="dhead">
+      <div><h2 id="vipTitle">Check VIPs</h2><p class="hint" id="vipSub"></p></div>
+      <button type="button" id="vipClose" aria-label="Cerrar">✕</button>
+    </div>
+    <div class="vipwho" id="vipWho"></div>
+    <p class="vipnote" id="vipNote" role="status"></p>
+    <ol id="vipList"></ol>
+  </div>
+</dialog>
 <dialog id="clipDlg" aria-labelledby="clipTitle">
   <div class="dlg">
     <div class="dhead">
@@ -185,6 +215,9 @@ const FIXED = {'just chatting':'#5d5674','charlando':'#5d5674'};
 const DAY_H = 4; // el «día» va de las 4:00 a las 4:00 del día siguiente
 let data = null, view = 'day', day = logicalToday(), pxh = 120;
 let clipSets = []; // clips de cada bloque de la vista Día, para el botón «clips»
+let vipSets = [];  // directos en curso de la vista Día, para el botón «Check VIPs»
+const USER_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5" r="3" fill="currentColor"/><path d="M2.5 14.5c0-3 2.5-5 5.5-5s5.5 2 5.5 5z" fill="currentColor"/></svg>';
+const CHECK_ICON = '<svg viewBox="0 0 16 16" aria-label="verificada" role="img"><path d="M8 1l1.8 1.3 2.2-.1.7 2.1 1.8 1.3-.7 2.1.7 2.1-1.8 1.3-.7 2.1-2.2-.1L8 15l-1.8-1.3-2.2.1-.7-2.1-1.8-1.3.7-2.1-.7-2.1 1.8-1.3.7-2.1 2.2.1z" fill="currentColor"/><path d="M5.2 8.2l1.9 1.9 3.8-3.8" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const CLIP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6.5 6v4l3.5-2z" fill="currentColor"/></svg>';
 try { pxh = +localStorage.getItem('pxh') || 120; $('zoom').value = String(pxh); } catch (e) {}
 
@@ -240,7 +273,7 @@ function renderDay(){
   const chw = $('main').querySelector('.ch')?.offsetWidth || parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chw')) || 176;
   const P = Math.max(pxh, ($('main').clientWidth - chw - 2) / (h1-h0)); // si sobra espacio, se estira
   const W = (h1-h0)*P, games = new Map();
-  clipSets = [];
+  clipSets = []; vipSets = [];
   const ticks = Array.from({length:h1-h0}, (_,i) => `<div class="tick" style="left:${i*P}px">${String(new Date(o + i*HOUR).getHours()).padStart(2,'0')}:00</div>`).join('');
   // Orden: por hora del primer directo del día; los canales sin VOD, al final
   const order = data.channels.map((ch, ci) => ci)
@@ -272,7 +305,10 @@ function renderDay(){
         cbtn = `<button type="button" class="clipbtn" data-clips="${k}" aria-label="Ver ${cl.length} clip${cl.length > 1 ? 's' : ''} de este directo" title="Ver los clips de este directo">${CLIP_ICON}${txt}</button>`;
         pad = ` style="padding-right:${txt.length * 8 + 30}px"`;
       }
-      return `<div class="stream" style="left:${left}px;width:${width}px"><a class="stitle" href="${esc(p.v.url)}?t=${tParam((p.c0-p.vs)/1000)}" target="_blank" rel="noopener" title="${esc(tip)}"${pad}>${cont}${esc(p.v.title)}${more}</a>${cbtn}${segs}</div>`;
+      // «Check VIPs»: solo en el directo que sigue en curso, en el trozo que llega hasta ahora
+      const isLive = ch.live && (ch.liveVideo ? p.v.id === ch.liveVideo : p === ps[ps.length-1]) && p.c1 === p.ve;
+      const vbtn = isLive ? `<button type="button" class="vipbtn" data-vip="${vipSets.push({ ch, p }) - 1}" aria-label="Check VIPs: mensajes de cuentas verificadas en el chat de este directo" title="Check VIPs">${USER_ICON}<small>VIP</small></button>` : '';
+      return `<div class="stream" style="left:${left}px;width:${width}px"><a class="stitle" href="${esc(p.v.url)}?t=${tParam((p.c0-p.vs)/1000)}" target="_blank" rel="noopener" title="${esc(tip)}"${pad}>${cont}${esc(p.v.title)}${more}</a>${cbtn}${segs}${vbtn}</div>`;
     }).join('');
     const nowLine = now >= o && now < oEnd ? `<div class="now" style="left:${(now-o)/HOUR*P}px"></div>` : '';
     const empty = ch.error ? `<span class="empty">Error: ${esc(ch.error)}</span>` : (!ps.length ? `<span class="empty">Sin directos este día</span>` : '');
@@ -351,10 +387,11 @@ $('zoom').onchange = (e) => { pxh = +e.target.value; try { localStorage.setItem(
 $('refresh').onclick = () => load(true);
 $('main').addEventListener('click', (e) => {
   const cb = e.target.closest('.clipbtn'); if (cb) { openClips(clipSets[+cb.dataset.clips], cb); return; }
+  const vb = e.target.closest('.vipbtn'); if (vb) { openVips(vipSets[+vb.dataset.vip], vb); return; }
   const c = e.target.closest('.cell'); if (c) go(() => { view = 'day'; day = fromYmd(c.dataset.day); });
 });
 document.addEventListener('keydown', (e) => {
-  if (view !== 'day' || $('chDlg').open || $('clipDlg').open || e.target.matches('input,select')) return;
+  if (view !== 'day' || $('chDlg').open || $('clipDlg').open || $('vipDlg').open || e.target.matches('input,select')) return;
   if (e.key === 'ArrowLeft' && e.altKey) $('prev').click();
   if (e.key === 'ArrowRight' && e.altKey) $('next').click();
 });
@@ -384,6 +421,57 @@ function openClips(set, from){
 $('clipClose').onclick = () => $('clipDlg').close();
 $('clipDlg').addEventListener('click', (e) => { if (e.target === $('clipDlg')) $('clipDlg').close(); }); // clic fuera cierra
 $('clipDlg').addEventListener('close', () => $('clipDlg').returnFocus?.focus());
+
+// ---------- Check VIPs: mensajes de cuentas verificadas en el directo en curso ----------
+let vipCur = null, vipTimer = null;
+async function loadVips(){
+  const cur = vipCur; if (!cur) return;
+  const { ch, p } = cur;
+  try {
+    const r = await fetch('/api/vips?login=' + encodeURIComponent(ch.login));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    if (vipCur !== cur) return; // se cerró o se abrió otro mientras tanto
+    if (!j.live) { $('vipNote').textContent = 'Este directo ya ha terminado.'; return; }
+    const msgs = j.messages || [];
+    // Resumen: quién ha escrito y cuántas veces
+    const by = new Map();
+    for (const m of msgs) { const x = by.get(m.login) || { n: 0, name: m.name }; x.n++; by.set(m.login, x); }
+    $('vipWho').innerHTML = [...by].sort((a, b) => b[1].n - a[1].n).map(([l, x]) =>
+      `<a href="https://www.twitch.tv/${esc(l)}" target="_blank" rel="noopener">${esc(x.name)} <b>${x.n}</b></a>`).join('');
+    // Cobertura: desde cuándo se escucha y si se ha recuperado lo anterior
+    const notes = [];
+    if (j.listeningSince && j.listeningSince > j.start + 60000) {
+      const bf = j.backfill;
+      if (!bf || bf.status === 'running' || bf.status === 'pending') notes.push(`Escuchando el chat desde las ${hm(j.listeningSince)}. Buscando los mensajes anteriores en el VOD…${bf ? ` (hasta las ${hm(bf.coveredUntil)})` : ''}`);
+      else if (bf.status === 'done') notes.push('Revisado todo el chat del directo.');
+      else notes.push(`Escuchando el chat desde las ${hm(j.listeningSince)}; del chat anterior solo se ha podido revisar hasta las ${hm(bf.coveredUntil)}.`);
+    } else if (!j.listeningSince) notes.push('Ahora mismo el servidor no está conectado al chat; se muestra lo guardado.');
+    $('vipNote').textContent = notes.join(' ');
+    $('vipList').innerHTML = msgs.length ? msgs.slice().reverse().map(m => {
+      const off = (m.at - p.vs) / 1000;
+      const col = /^#[0-9a-f]{6}$/i.test(m.color || '') ? m.color : 'var(--acc)';
+      return `<li><time>${hm(m.at)}</time>
+        <div><a class="vu" href="https://www.twitch.tv/${esc(m.login)}" target="_blank" rel="noopener" style="color:${col}">${esc(m.name)}</a>${CHECK_ICON}: <span class="vm">${esc(m.text)}</span></div>
+        ${off >= 0 ? `<span class="vl"><a href="${esc(p.v.url)}?t=${tParam(Math.max(0, off - 10))}" target="_blank" rel="noopener">ver en el VOD</a></span>` : ''}</li>`;
+    }).join('') : '<li><span></span><div class="vm" style="color:var(--mute)">Todavía no ha escrito ninguna cuenta verificada en este directo.</div></li>';
+    $('vipSub').textContent = `${msgs.length} mensaje${msgs.length === 1 ? '' : 's'} de cuentas verificadas desde el inicio del directo (${hm(j.start)}). Los más recientes, arriba.`;
+  } catch (e) { $('vipNote').textContent = 'No se pudieron cargar los mensajes: ' + e.message; }
+}
+function openVips(set, from){
+  if (!set) return;
+  vipCur = set;
+  $('vipTitle').textContent = `Check VIPs · ${set.ch.displayName}`;
+  $('vipSub').textContent = set.p.v.title;
+  $('vipWho').innerHTML = ''; $('vipList').innerHTML = ''; $('vipNote').textContent = 'Cargando…';
+  $('vipDlg').returnFocus = from;
+  $('vipDlg').showModal();
+  loadVips();
+  clearInterval(vipTimer); vipTimer = setInterval(loadVips, 20000); // se actualiza mientras está abierto
+}
+$('vipClose').onclick = () => $('vipDlg').close();
+$('vipDlg').addEventListener('click', (e) => { if (e.target === $('vipDlg')) $('vipDlg').close(); });
+$('vipDlg').addEventListener('close', () => { vipCur = null; clearInterval(vipTimer); $('vipDlg').returnFocus?.focus(); });
 
 // ---------- editor de canales ----------
 let edit = [];

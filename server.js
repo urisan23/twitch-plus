@@ -5,6 +5,7 @@
 //       TWITCH_CLIENT_ID=xxx TWITCH_CLIENT_SECRET=yyy node server.js
 
 const http = require('http');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 
@@ -102,7 +103,7 @@ const MOMENTS = `moments(momentRequestType: VIDEO_CHAPTER_MARKERS, first: 50) {
 const userQuery = (withMoments) => `query($login: String!) {
   user(login: $login) {
     id login displayName profileImageURL(width: 70) primaryColorHex
-    stream { id }
+    stream { id createdAt archiveVideo { id } }
     videos(first: 60, type: ARCHIVE, sort: TIME) {
       edges { node { id title publishedAt lengthSeconds ${GAME} ${withMoments ? MOMENTS : ''} } }
     }
@@ -196,6 +197,7 @@ async function fetchChannelGQL(ch, since) {
     displayName: u.displayName, avatar: u.profileImageURL,
     color: ch.color || (u.primaryColorHex ? '#' + u.primaryColorHex : null),
     live: !!u.stream,
+    liveVideo: (u.stream && u.stream.archiveVideo && u.stream.archiveVideo.id) || null, // VOD del directo en curso
     videos: nodes.map((v) => ({
       id: v.id, title: v.title, start: v.publishedAt, length: v.lengthSeconds,
       url: `https://www.twitch.tv/videos/${v.id}`,
@@ -238,6 +240,7 @@ async function fetchChannelHelix(ch, since) {
   ]);
   return {
     ...ch, displayName: u.display_name, avatar: u.profile_image_url, live,
+    liveVideo: live && vids[0] ? vids[0].id : null, // Helix devuelve primero el más reciente
     videos: vids.map((v) => {
       const len = durSec(v.duration);
       return { id: v.id, title: v.title, start: v.created_at, length: len, url: v.url, segments: buildSegments(len, null, chap[v.id]), clips: clips[v.id] || [] };
@@ -245,7 +248,163 @@ async function fetchChannelHelix(ch, since) {
   };
 }
 
+// ---------- chat: mensajes de cuentas verificadas («Check VIPs») ----------
+// Las cuentas verificadas llevan la insignia «partner». Se guardan sus mensajes de dos formas:
+//  1. En tiempo real: el servidor está unido al chat de todos los canales por IRC anónimo (justinfan).
+//  2. Hacia atrás: lo que se dijo antes de empezar a escuchar se busca en el VOD del directo en curso,
+//     avanzando por posición (Twitch no deja paginar por cursor), con un límite de páginas.
+// Se guarda en vips.json (ignorado por git) para no perderlo al reiniciar.
+const VIP_FILE = path.join(__dirname, 'vips.json');
+const VIP_KEEP_MS = 3 * 86400000, VIP_MAX = 3000, BACKFILL_MAX_PAGES = 600;
+const VOD_COMMENTS_HASH = 'b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a';
+let vips = { msgs: {}, backfills: {} }; // msgs[login] = [{ id, at, login, name, color, text }]
+let vipSaveTimer = null;
+
+function loadVips() {
+  try { const j = JSON.parse(fs.readFileSync(VIP_FILE, 'utf8')); vips = { msgs: j.msgs || {}, backfills: j.backfills || {} }; }
+  catch (e) { /* primera vez o archivo dañado: se empieza de cero */ }
+}
+function saveVipsSoon() {
+  if (vipSaveTimer) return;
+  vipSaveTimer = setTimeout(() => {
+    vipSaveTimer = null;
+    const cut = Date.now() - VIP_KEEP_MS;
+    for (const k in vips.msgs) { vips.msgs[k] = vips.msgs[k].filter((m) => m.at >= cut).slice(-VIP_MAX); if (!vips.msgs[k].length) delete vips.msgs[k]; }
+    for (const k in vips.backfills) if (vips.backfills[k].t < cut) delete vips.backfills[k];
+    try { fs.writeFileSync(VIP_FILE + '.tmp', JSON.stringify(vips)); fs.renameSync(VIP_FILE + '.tmp', VIP_FILE); }
+    catch (e) { console.error('vips.json:', e.message); }
+  }, 5000);
+}
+function addVip(channel, m) {
+  if (!m.login || m.login === channel) return; // el propio streamer no cuenta
+  const list = vips.msgs[channel] = vips.msgs[channel] || [];
+  if (m.id && list.some((x) => x.id === m.id)) return;
+  if (!m.id && list.some((x) => x.login === m.login && x.text === m.text && Math.abs(x.at - m.at) < 5000)) return;
+  list.push(m);
+  if (list.length > 1 && list[list.length - 2].at > m.at) list.sort((a, b) => a.at - b.at);
+  saveVipsSoon();
+}
+
+// Cliente IRC mínimo, solo lectura
+const chat = {
+  sock: null, joined: new Set(), since: {}, retry: 0,
+  sync() { // une el chat a los canales de channels.json (y sale de los que ya no están)
+    if (DEMO) return;
+    if (!this.sock) return this.connect();
+    let want; try { want = new Set(readChannels().map((c) => c.login)); } catch (e) { return; }
+    for (const l of want) if (!this.joined.has(l)) { this.sock.write(`JOIN #${l}\r\n`); this.joined.add(l); }
+    for (const l of this.joined) if (!want.has(l)) { this.sock.write(`PART #${l}\r\n`); this.joined.delete(l); delete this.since[l]; }
+  },
+  connect() {
+    const s = this.sock = net.connect(6667, 'irc.chat.twitch.tv');
+    let buf = '';
+    s.setEncoding('utf8');
+    s.on('connect', () => {
+      this.retry = 0;
+      s.write(`CAP REQ :twitch.tv/tags twitch.tv/commands\r\nNICK justinfan${10000 + Math.floor(Math.random() * 80000)}\r\n`);
+      this.joined.clear(); this.sync();
+    });
+    s.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 2); this.line(line); }
+    });
+    s.on('error', (e) => console.error('chat IRC:', e.message));
+    s.on('close', () => {
+      if (this.sock !== s) return;
+      this.sock = null; this.joined.clear(); this.since = {};
+      const wait = Math.min(60000, 2000 * 2 ** this.retry++);
+      setTimeout(() => this.sync(), wait);
+    });
+  },
+  line(line) {
+    if (line.startsWith('PING')) return this.sock.write('PONG :tmi.twitch.tv\r\n');
+    if (/ RECONNECT\b/.test(line)) return this.sock.destroy();
+    let m = line.match(/^(?:@\S+ )?:justinfan\d+!\S+ JOIN #(\w+)/);
+    if (m) { this.since[m[1]] = Date.now(); return; }
+    m = line.match(/^@(\S+) :(\w+)!\S+ PRIVMSG #(\w+) :(.*)$/);
+    if (!m) return;
+    const tags = {};
+    for (const t of m[1].split(';')) { const k = t.indexOf('='); tags[t.slice(0, k)] = t.slice(k + 1); }
+    if (!/(^|,)partner\//.test(tags.badges || '')) return;
+    let text = m[4];
+    if (text.startsWith('\u0001ACTION ')) text = text.slice(8).replace(/\u0001$/, ''); // mensajes /me
+    addVip(m[3], { id: tags.id || null, at: +tags['tmi-sent-ts'] || Date.now(), login: m[2],
+      name: (tags['display-name'] || m[2]).replace(/\\s/g, ' '), color: tags.color || null, text });
+  },
+};
+
+// Chat del VOD a partir de una posición (en segundos)
+async function vodComments(videoID, offset) {
+  const r = await fetch('https://gql.twitch.tv/gql', {
+    method: 'POST',
+    headers: { 'Client-ID': GQL_CLIENT_ID, 'Content-Type': 'text/plain;charset=UTF-8' },
+    body: JSON.stringify([{ operationName: 'VideoCommentsByOffsetOrCursor', variables: { videoID, contentOffsetSeconds: offset },
+      extensions: { persistedQuery: { version: 1, sha256Hash: VOD_COMMENTS_HASH } } }]),
+  });
+  if (!r.ok) throw new Error('chat del VOD: HTTP ' + r.status);
+  const j = (await r.json())[0] || {};
+  const c = j.data && j.data.video && j.data.video.comments;
+  if (!c) throw new Error('chat del VOD: ' + ((j.errors && j.errors[0] && j.errors[0].message) || 'sin datos'));
+  return c.edges.map((e) => e.node).filter(Boolean);
+}
+
+const running = new Set();
+async function backfill(channel, videoId, startMs, untilMs) {
+  if (running.has(videoId)) return;
+  const st = vips.backfills[videoId] = vips.backfills[videoId] || { offset: 0, pages: 0, status: 'pending' };
+  const endOff = Math.floor((untilMs - startMs) / 1000);
+  if (st.offset >= endOff || st.status === 'done' || st.pages >= BACKFILL_MAX_PAGES) return;
+  running.add(videoId); st.status = 'running'; st.t = Date.now();
+  try {
+    while (st.offset < endOff && st.pages < BACKFILL_MAX_PAGES) {
+      const nodes = await vodComments(videoId, st.offset);
+      st.pages++;
+      if (!nodes.length) { st.offset = endOff; break; }
+      for (const n of nodes) {
+        const badges = (n.message && n.message.userBadges) || [];
+        if (!n.commenter || !badges.some((b) => b && b.setID === 'partner')) continue;
+        addVip(channel, { id: n.id || null, at: Date.parse(n.createdAt) || startMs + n.contentOffsetSeconds * 1000,
+          login: n.commenter.login, name: n.commenter.displayName || n.commenter.login,
+          color: (n.message && n.message.userColor) || null,
+          text: ((n.message && n.message.fragments) || []).map((f) => f.text).join('') });
+      }
+      const last = nodes[nodes.length - 1].contentOffsetSeconds;
+      st.offset = last > st.offset ? last : st.offset + 1;
+    }
+    st.status = st.offset >= endOff ? 'done' : 'partial';
+  } catch (e) { st.status = 'error'; st.error = e.message; console.error(`[${channel}] chat anterior:`, e.message); }
+  finally { running.delete(videoId); st.t = Date.now(); saveVipsSoon(); }
+}
+
+async function vipsFor(login) {
+  const d = await gql(`query($login: String!) { user(login: $login) { stream { createdAt archiveVideo { id } } } }`, { login });
+  const s = d.user && d.user.stream;
+  if (!s) return { login, live: false, messages: [] };
+  const start = Date.parse(s.createdAt), videoId = s.archiveVideo && s.archiveVideo.id;
+  const listening = chat.since[login] || null;
+  // Si se empezó a escuchar después del inicio del directo, se recupera el hueco desde el VOD (en segundo plano)
+  if (videoId && (!listening || listening > start + 60000)) backfill(login, videoId, start, listening || Date.now());
+  const bf = videoId ? vips.backfills[videoId] : null;
+  return {
+    login, live: true, start, videoId, listeningSince: listening,
+    backfill: bf ? { status: running.has(videoId) ? 'running' : bf.status, coveredUntil: start + bf.offset * 1000, pages: bf.pages } : null,
+    messages: (vips.msgs[login] || []).filter((m) => m.at >= start - 60000),
+  };
+}
+
 // ---------- demo ----------
+function demoVips(login) {
+  const now = Date.now(), start = now - 3 * 3600000;
+  const who = [['streamer_uno', 'StreamerUno', '#ff6b6b'], ['la_otra_cuenta', 'LaOtraCuenta', '#4dabf7'], ['invitado_top', 'InvitadoTop', '#63e6be']];
+  const lines = ['¡Buenas! Qué directo más bueno', 'JAJAJAJA no puede ser', 'Me paso un rato por aquí', 'Esa jugada ha sido increíble', '¿Mañana jugamos juntos?', 'Saludos al chat 👋'];
+  const messages = Array.from({ length: 7 }, (_, i) => {
+    const [l, n, c] = who[i % who.length];
+    return { id: 'demo' + i, at: start + (i + 1) * 22 * 60000, login: l, name: n, color: c, text: lines[i % lines.length] };
+  });
+  return { login, live: true, start, videoId: null, listeningSince: start - 60000, backfill: null, messages };
+}
+
 // Clips de ejemplo con su propio generador, para no cambiar el resto de los datos de ejemplo
 function demoClips(id, start, len) {
   let seed = Number(id) % 2147483646 + 1; const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
@@ -265,12 +424,13 @@ function demoData(channels) {
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const now = Date.now(); const day0 = new Date(); day0.setHours(0, 0, 0, 0);
   return channels.map((ch, ci) => {
-    const videos = [];
+    const videos = []; let liveId = null;
     for (let d = DAYS - 1; d >= 0; d--) {
       if (rnd() < 0.35) continue;
       const start = new Date(day0.getTime() - d * 86400000 + (14 + rnd() * 8) * 3600000);
       let len = Math.round((1.5 + rnd() * 6) * 3600);
       if (start.getTime() > now) continue;
+      if (start.getTime() + len * 1000 > now) liveId = String(2000000000 + ci * 1000 + d); // sigue en directo
       len = Math.min(len, Math.floor((now - start.getTime()) / 1000));
       const segs = []; let off = 0; const n = 1 + Math.floor(rnd() * 3);
       for (let k = 0; k < n; k++) {
@@ -281,7 +441,7 @@ function demoData(channels) {
       const id = String(2000000000 + ci * 1000 + d);
       videos.push({ id, title: `Directo de ${ch.login} — ${segs.map((s) => s.game.name).join(' + ')}`, start: start.toISOString(), length: len, url: `https://www.twitch.tv/videos/${id}`, segments: segs, clips: demoClips(id, start.getTime(), len) });
     }
-    return { ...ch, displayName: ch.login, avatar: null, live: false, videos };
+    return { ...ch, displayName: ch.login, avatar: null, live: !!liveId, liveVideo: liveId, videos };
   });
 }
 
@@ -315,10 +475,18 @@ http.createServer(async (req, res) => {
         if (!canWrite(req)) return json(403, { error: 'Solo se pueden editar los canales desde este PC (http://localhost).' });
         if (!/^application\/json/i.test(req.headers['content-type'] || '')) return json(415, { error: 'Se esperaba JSON' });
         writeChannels(JSON.parse(await readBody(req)));
+        chat.sync();
         return json(200, readChannels());
       }
       res.writeHead(405, { Allow: 'GET, PUT' }); return res.end();
     } catch (e) { return json(400, { error: e.message }); }
+  }
+  if (url.pathname === '/api/vips') {
+    try {
+      const login = loginOf(url.searchParams.get('login'));
+      if (!LOGIN_RE.test(login)) return json(400, { error: 'Canal no válido' });
+      return json(200, DEMO ? demoVips(login) : await vipsFor(login));
+    } catch (e) { return json(500, { error: e.message }); }
   }
   if (url.pathname === '/api/schedule') {
     try {
@@ -344,4 +512,5 @@ http.createServer(async (req, res) => {
   throw e;
 }).listen(PORT, () => {
   console.log(`Twitch Plus ${DEMO ? '(DEMO) ' : ''}en http://localhost:${PORT}`);
+  if (!DEMO) { loadVips(); chat.sync(); }
 });
