@@ -19,7 +19,7 @@ const HELIX_SECRET = process.env.TWITCH_CLIENT_SECRET;
 let cache = { t: 0, data: null };
 
 // ---------- canales ----------
-const CH_FILE = path.join(__dirname, 'channels.json');
+const CH_FILE = path.join(__dirname, 'channels.json'); // lista personal, ignorada por git
 const LOGIN_RE = /^[a-z0-9_]{1,25}$/;
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
@@ -30,6 +30,8 @@ function loginOf(s) {
 }
 
 function readChannels() {
+  // channels.json es la lista personal (no va al repo); si no existe, se crea a partir del ejemplo
+  if (!fs.existsSync(CH_FILE)) fs.copyFileSync(path.join(__dirname, 'channels.example.json'), CH_FILE);
   const raw = JSON.parse(fs.readFileSync(CH_FILE, 'utf8'));
   return raw.map((e) => {
     const login = loginOf(typeof e === 'string' ? e : e.url);

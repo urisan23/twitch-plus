@@ -23,6 +23,8 @@ Para probar sin conexión: `node server.js --demo`
 
 Pulsa **«Canales»** en la barra de arriba. Desde ahí puedes añadir canales (escribe o pega el enlace o el nombre; puedes pegar varios a la vez), quitarlos, cambiar el orden y ponerles un color propio. Al guardar, los cambios se escriben en `channels.json` y la parrilla se recarga. Solo se puede guardar desde el propio PC (`http://localhost:5173`), no desde otros dispositivos de la red.
 
+Tu lista se guarda en `channels.json`. Ese archivo no se sube a git: la primera vez que arranca el servidor, se crea copiando `channels.example.json`.
+
 También puedes editar `channels.json` a mano. Es una lista con los enlaces de los canales:
 
 ```json

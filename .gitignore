@@ -1,4 +1,5 @@
-# Temporal al guardar canales desde la web
+# Lista personal de canales (en el repo va channels.example.json)
+channels.json
 channels.json.tmp
 node_modules/
 .claude/settings.local.json
