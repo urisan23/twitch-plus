@@ -255,7 +255,8 @@ async function fetchChannelHelix(ch, since) {
 //     avanzando por posición (Twitch no deja paginar por cursor), con un límite de páginas.
 // Se guarda en vips.json (ignorado por git) para no perderlo al reiniciar.
 const VIP_FILE = path.join(__dirname, 'vips.json');
-const VIP_KEEP_MS = 3 * 86400000, VIP_MAX = 3000, BACKFILL_MAX_PAGES = 600;
+// Se guardan tanto como los VODs que se muestran (14 días), para que la consulta de un VOD terminado no se repita
+const VIP_KEEP_MS = (DAYS + 1) * 86400000, VIP_MAX = 20000, BACKFILL_MAX_PAGES = 4000;
 const VOD_COMMENTS_HASH = 'b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a';
 let vips = { msgs: {}, backfills: {} }; // msgs[login] = [{ id, at, login, name, color, text }]
 let vipSaveTimer = null;
@@ -275,8 +276,13 @@ function saveVipsSoon() {
     catch (e) { console.error('vips.json:', e.message); }
   }, 5000);
 }
+// Bots de chat que también llevan la insignia de verificado
+const VIP_BOTS = new Set(['moobot', 'nightbot', 'streamelements', 'streamlabs', 'fossabot', 'wizebot', 'sery_bot', 'soundalerts',
+  'botisimo', 'kofistreambot', 'pokemoncommunitygame', 'frostytoolsdotcom', 'commanderroot', 'own3d', 'tangiabot', 'blerp']);
+const isVipBot = (login) => VIP_BOTS.has(String(login).toLowerCase());
+
 function addVip(channel, m) {
-  if (!m.login || m.login === channel) return; // el propio streamer no cuenta
+  if (!m.login || m.login === channel || isVipBot(m.login)) return; // ni el propio streamer ni bots
   const list = vips.msgs[channel] = vips.msgs[channel] || [];
   if (m.id && list.some((x) => x.id === m.id)) return;
   if (!m.id && list.some((x) => x.login === m.login && x.text === m.text && Math.abs(x.at - m.at) < 5000)) return;
@@ -326,7 +332,7 @@ const chat = {
     if (!m) return;
     const tags = {};
     for (const t of m[1].split(';')) { const k = t.indexOf('='); tags[t.slice(0, k)] = t.slice(k + 1); }
-    if (!/(^|,)partner\//.test(tags.badges || '')) return;
+    if (!/(^|,)partner\//.test(tags.badges || '') || /(^|,)bot-badge\//.test(tags.badges || '')) return;
     let text = m[4];
     if (text.startsWith('\u0001ACTION ')) text = text.slice(8).replace(/\u0001$/, ''); // mensajes /me
     addVip(m[3], { id: tags.id || null, at: +tags['tmi-sent-ts'] || Date.now(), login: m[2],
@@ -350,31 +356,93 @@ async function vodComments(videoID, offset) {
 }
 
 const running = new Set();
+const BACKFILL_WORKERS = 6; // tramos del VOD que se revisan a la vez
+// Twitch corta las ráfagas (devuelve páginas vacías, sin error), así que todas las revisiones comparten un ritmo
+const VOD_RPS = 8;
+let vodNext = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function pace() {
+  const now = Date.now(), t = Math.max(now, vodNext);
+  vodNext = t + 1000 / VOD_RPS;
+  if (t > now) await sleep(t - now);
+}
+
+// Recorre el chat del VOD entre el inicio y untilMs. El rango se divide en tramos que avanzan en paralelo;
+// el progreso (st.parts) se guarda, así que una consulta interrumpida o un directo que sigue creciendo continúan
 async function backfill(channel, videoId, startMs, untilMs) {
   if (running.has(videoId)) return;
-  const st = vips.backfills[videoId] = vips.backfills[videoId] || { offset: 0, pages: 0, status: 'pending' };
+  const st = vips.backfills[videoId] = vips.backfills[videoId] || { parts: [], end: 0, pages: 0, status: 'pending' };
+  if (!st.parts) { st.parts = [{ from: 0, o: st.offset || 0, to: st.offset || 0 }]; st.end = st.offset || 0; delete st.offset; } // formato antiguo
   const endOff = Math.floor((untilMs - startMs) / 1000);
-  if (st.offset >= endOff || st.status === 'done' || st.pages >= BACKFILL_MAX_PAGES) return;
-  running.add(videoId); st.status = 'running'; st.t = Date.now();
-  try {
-    while (st.offset < endOff && st.pages < BACKFILL_MAX_PAGES) {
-      const nodes = await vodComments(videoId, st.offset);
+  if (endOff > st.end) { // rango nuevo por revisar
+    const len = endOff - st.end, k = len > 1200 ? BACKFILL_WORKERS : 1;
+    for (let i = 0; i < k; i++) {
+      const from = st.end + Math.floor(len * i / k), to = st.end + Math.floor(len * (i + 1) / k);
+      st.parts.push({ from, o: from, to });
+    }
+    st.end = endOff;
+  }
+  const todo = st.parts.filter((p) => p.o < p.to);
+  if (!todo.length) { st.status = 'done'; return; }
+  if (st.pages >= BACKFILL_MAX_PAGES) { st.status = 'partial'; return; }
+  running.add(videoId); st.status = 'running'; st.t = Date.now(); st.error = null;
+  const worker = async (part) => {
+    let empty = 0;
+    while (part.o < part.to && st.pages < BACKFILL_MAX_PAGES) {
+      await pace();
+      const nodes = await vodComments(videoId, part.o);
       st.pages++;
-      if (!nodes.length) { st.offset = endOff; break; }
+      if (!nodes.length) {
+        // Vacío de verdad solo al final del VOD; a mitad suele ser Twitch frenando: se espera y se reintenta
+        if (part.o >= st.end - 120) { part.o = part.to; break; }
+        if (++empty > 4) throw new Error('Twitch está limitando las consultas; vuelve a intentarlo en un rato');
+        await sleep(3000 * empty);
+        continue;
+      }
+      empty = 0;
       for (const n of nodes) {
         const badges = (n.message && n.message.userBadges) || [];
-        if (!n.commenter || !badges.some((b) => b && b.setID === 'partner')) continue;
+        if (!n.commenter || !badges.some((x) => x && x.setID === 'partner') || badges.some((x) => x && x.setID === 'bot-badge')) continue;
         addVip(channel, { id: n.id || null, at: Date.parse(n.createdAt) || startMs + n.contentOffsetSeconds * 1000,
           login: n.commenter.login, name: n.commenter.displayName || n.commenter.login,
           color: (n.message && n.message.userColor) || null,
           text: ((n.message && n.message.fragments) || []).map((f) => f.text).join('') });
       }
       const last = nodes[nodes.length - 1].contentOffsetSeconds;
-      st.offset = last > st.offset ? last : st.offset + 1;
+      part.o = Math.min(part.to, last > part.o ? last : part.o + 1);
     }
-    st.status = st.offset >= endOff ? 'done' : 'partial';
-  } catch (e) { st.status = 'error'; st.error = e.message; console.error(`[${channel}] chat anterior:`, e.message); }
+  };
+  try {
+    const res = await Promise.allSettled(todo.map(worker));
+    const bad = res.find((r) => r.status === 'rejected');
+    if (bad) throw bad.reason;
+    st.status = st.parts.every((p) => p.o >= p.to) ? 'done' : 'partial';
+  } catch (e) { st.status = 'error'; st.error = e.message; console.error(`[${channel}] chat del VOD:`, e.message); }
   finally { running.delete(videoId); st.t = Date.now(); saveVipsSoon(); }
+}
+
+const bfInfo = (videoId, start) => {
+  const bf = vips.backfills[videoId];
+  if (!bf || !bf.parts) return null;
+  const covered = bf.parts.reduce((n, p) => n + Math.max(0, Math.min(p.o, p.to) - p.from), 0);
+  return { status: running.has(videoId) ? 'running' : bf.status, covered, total: bf.end, coveredUntil: start + covered * 1000, pages: bf.pages, error: bf.error || null };
+};
+
+// VOD ya terminado: no se escuchó entero, así que su chat se recorre solo cuando se pide (puede tardar)
+async function vipsForVideo(login, videoId) {
+  const id = String(videoId).replace(/\D/g, '');
+  const d = await gql(`query($login: String!) { video(id: "${id}") { id publishedAt lengthSeconds owner { login } }
+    user(login: $login) { stream { archiveVideo { id } } } }`, { login });
+  const v = d.video;
+  if (!v || !v.owner || v.owner.login !== login) throw new Error('VOD no encontrado en este canal');
+  const s = d.user && d.user.stream;
+  if (s && s.archiveVideo && s.archiveVideo.id === id) return vipsFor(login); // es el directo en curso
+  const start = Date.parse(v.publishedAt), end = start + v.lengthSeconds * 1000;
+  backfill(login, id, start, end); // en segundo plano; la página vuelve a preguntar
+  return {
+    login, live: false, start, end, videoId: id, backfill: bfInfo(id, start),
+    messages: (vips.msgs[login] || []).filter((m) => !isVipBot(m.login) && m.at >= start - 60000 && m.at <= end + 300000),
+  };
 }
 
 async function vipsFor(login) {
@@ -385,16 +453,15 @@ async function vipsFor(login) {
   const listening = chat.since[login] || null;
   // Si se empezó a escuchar después del inicio del directo, se recupera el hueco desde el VOD (en segundo plano)
   if (videoId && (!listening || listening > start + 60000)) backfill(login, videoId, start, listening || Date.now());
-  const bf = videoId ? vips.backfills[videoId] : null;
   return {
     login, live: true, start, videoId, listeningSince: listening,
-    backfill: bf ? { status: running.has(videoId) ? 'running' : bf.status, coveredUntil: start + bf.offset * 1000, pages: bf.pages } : null,
-    messages: (vips.msgs[login] || []).filter((m) => m.at >= start - 60000),
+    backfill: videoId ? bfInfo(videoId, start) : null,
+    messages: (vips.msgs[login] || []).filter((m) => !isVipBot(m.login) && m.at >= start - 60000),
   };
 }
 
 // ---------- demo ----------
-function demoVips(login) {
+function demoVips(login, video) {
   const now = Date.now(), start = now - 3 * 3600000;
   const who = [['streamer_uno', 'StreamerUno', '#ff6b6b'], ['la_otra_cuenta', 'LaOtraCuenta', '#4dabf7'], ['invitado_top', 'InvitadoTop', '#63e6be']];
   const lines = ['¡Buenas! Qué directo más bueno', 'JAJAJAJA no puede ser', 'Me paso un rato por aquí', 'Esa jugada ha sido increíble', '¿Mañana jugamos juntos?', 'Saludos al chat 👋'];
@@ -402,6 +469,7 @@ function demoVips(login) {
     const [l, n, c] = who[i % who.length];
     return { id: 'demo' + i, at: start + (i + 1) * 22 * 60000, login: l, name: n, color: c, text: lines[i % lines.length] };
   });
+  if (video) return { login, live: false, start, end: now, videoId: video, backfill: { status: 'done', coveredUntil: now, pages: 1 }, messages };
   return { login, live: true, start, videoId: null, listeningSince: start - 60000, backfill: null, messages };
 }
 
@@ -485,7 +553,9 @@ http.createServer(async (req, res) => {
     try {
       const login = loginOf(url.searchParams.get('login'));
       if (!LOGIN_RE.test(login)) return json(400, { error: 'Canal no válido' });
-      return json(200, DEMO ? demoVips(login) : await vipsFor(login));
+      const video = url.searchParams.get('video');
+      if (DEMO) return json(200, demoVips(login, video));
+      return json(200, video ? await vipsForVideo(login, video) : await vipsFor(login));
     } catch (e) { return json(500, { error: e.message }); }
   }
   if (url.pathname === '/api/schedule') {

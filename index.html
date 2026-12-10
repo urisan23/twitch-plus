@@ -305,9 +305,10 @@ function renderDay(){
         cbtn = `<button type="button" class="clipbtn" data-clips="${k}" aria-label="Ver ${cl.length} clip${cl.length > 1 ? 's' : ''} de este directo" title="Ver los clips de este directo">${CLIP_ICON}${txt}</button>`;
         pad = ` style="padding-right:${txt.length * 8 + 30}px"`;
       }
-      // «Check VIPs»: solo en el directo que sigue en curso, en el trozo que llega hasta ahora
-      const isLive = ch.live && (ch.liveVideo ? p.v.id === ch.liveVideo : p === ps[ps.length-1]) && p.c1 === p.ve;
-      const vbtn = isLive ? `<button type="button" class="vipbtn" data-vip="${vipSets.push({ ch, p }) - 1}" aria-label="Check VIPs: mensajes de cuentas verificadas en el chat de este directo" title="Check VIPs">${USER_ICON}<small>VIP</small></button>` : '';
+      // «Check VIPs»: en todos los directos. En el que sigue en curso se ve lo que el servidor escucha en vivo;
+      // en los terminados, el chat del VOD se revisa al pulsar. Si un directo cruza las 4:00, solo en el trozo final
+      const isLive = ch.live && (ch.liveVideo ? p.v.id === ch.liveVideo : p === ps[ps.length-1]);
+      const vbtn = p.c1 === p.ve && width > 40 ? `<button type="button" class="vipbtn" data-vip="${vipSets.push({ ch, p, live: isLive }) - 1}" aria-label="Check VIPs: mensajes de cuentas verificadas en el chat de este directo" title="Check VIPs">${USER_ICON}<small>VIP</small></button>` : '';
       return `<div class="stream" style="left:${left}px;width:${width}px"><a class="stitle" href="${esc(p.v.url)}?t=${tParam((p.c0-p.vs)/1000)}" target="_blank" rel="noopener" title="${esc(tip)}"${pad}>${cont}${esc(p.v.title)}${more}</a>${cbtn}${segs}${vbtn}</div>`;
     }).join('');
     const nowLine = now >= o && now < oEnd ? `<div class="now" style="left:${(now-o)/HOUR*P}px"></div>` : '';
@@ -427,12 +428,15 @@ let vipCur = null, vipTimer = null;
 async function loadVips(){
   const cur = vipCur; if (!cur) return;
   const { ch, p } = cur;
+  let next = 0; // ms hasta la próxima actualización (0: ninguna)
   try {
-    const r = await fetch('/api/vips?login=' + encodeURIComponent(ch.login));
+    const r = await fetch('/api/vips?login=' + encodeURIComponent(ch.login) + (cur.live ? '' : '&video=' + encodeURIComponent(p.v.id)));
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
     if (vipCur !== cur) return; // se cerró o se abrió otro mientras tanto
-    if (!j.live) { $('vipNote').textContent = 'Este directo ya ha terminado.'; return; }
+    if (cur.live && !j.live) { cur.live = false; next = 500; return; } // acaba de terminar: se consulta como VOD
+    const bf = j.backfill, busy = bf && (bf.status === 'running' || bf.status === 'pending');
+    next = busy ? 3000 : j.live ? 20000 : 0;
     const msgs = j.messages || [];
     // Resumen: quién ha escrito y cuántas veces
     const by = new Map();
@@ -441,22 +445,30 @@ async function loadVips(){
       `<a href="https://www.twitch.tv/${esc(l)}" target="_blank" rel="noopener">${esc(x.name)} <b>${x.n}</b></a>`).join('');
     // Cobertura: desde cuándo se escucha y si se ha recuperado lo anterior
     const notes = [];
-    if (j.listeningSince && j.listeningSince > j.start + 60000) {
-      const bf = j.backfill;
+    if (!j.live) {
+      const total = bf && bf.total ? bf.total : (j.end - j.start) / 1000, done = bf ? Math.min(total, bf.covered) : 0;
+      if (!bf || busy) notes.push(`Revisando el chat del VOD… ${dur(done)} de ${dur(total)} (${Math.floor(done / Math.max(1, total) * 100)} %). Puede tardar un poco.`);
+      else if (bf.status === 'done') notes.push('Revisado todo el chat del directo.');
+      else if (bf.status === 'error') notes.push(`No se pudo revisar el chat del VOD${bf.error ? ': ' + bf.error : ''}.`);
+      else notes.push(`Solo se ha podido revisar el chat hasta ${dur(done)} de ${dur(total)} (límite de consultas).`);
+    } else if (j.listeningSince && j.listeningSince > j.start + 60000) {
       if (!bf || bf.status === 'running' || bf.status === 'pending') notes.push(`Escuchando el chat desde las ${hm(j.listeningSince)}. Buscando los mensajes anteriores en el VOD…${bf ? ` (hasta las ${hm(bf.coveredUntil)})` : ''}`);
       else if (bf.status === 'done') notes.push('Revisado todo el chat del directo.');
       else notes.push(`Escuchando el chat desde las ${hm(j.listeningSince)}; del chat anterior solo se ha podido revisar hasta las ${hm(bf.coveredUntil)}.`);
     } else if (!j.listeningSince) notes.push('Ahora mismo el servidor no está conectado al chat; se muestra lo guardado.');
     $('vipNote').textContent = notes.join(' ');
-    $('vipList').innerHTML = msgs.length ? msgs.slice().reverse().map(m => {
+    $('vipList').innerHTML = msgs.length ? (j.live ? msgs.slice().reverse() : msgs).map(m => {
       const off = (m.at - p.vs) / 1000;
       const col = /^#[0-9a-f]{6}$/i.test(m.color || '') ? m.color : 'var(--acc)';
       return `<li><time>${hm(m.at)}</time>
         <div><a class="vu" href="https://www.twitch.tv/${esc(m.login)}" target="_blank" rel="noopener" style="color:${col}">${esc(m.name)}</a>${CHECK_ICON}: <span class="vm">${esc(m.text)}</span></div>
         ${off >= 0 ? `<span class="vl"><a href="${esc(p.v.url)}?t=${tParam(Math.max(0, off - 10))}" target="_blank" rel="noopener">ver en el VOD</a></span>` : ''}</li>`;
-    }).join('') : '<li><span></span><div class="vm" style="color:var(--mute)">Todavía no ha escrito ninguna cuenta verificada en este directo.</div></li>';
-    $('vipSub').textContent = `${msgs.length} mensaje${msgs.length === 1 ? '' : 's'} de cuentas verificadas desde el inicio del directo (${hm(j.start)}). Los más recientes, arriba.`;
-  } catch (e) { $('vipNote').textContent = 'No se pudieron cargar los mensajes: ' + e.message; }
+    }).join('') : `<li><span></span><div class="vm" style="color:var(--mute)">${busy ? 'De momento no ha aparecido ninguna cuenta verificada.' : j.live ? 'Todavía no ha escrito ninguna cuenta verificada en este directo.' : 'Ninguna cuenta verificada escribió en el chat de este directo.'}</div></li>`;
+    $('vipSub').textContent = j.live
+      ? `${msgs.length} mensaje${msgs.length === 1 ? '' : 's'} de cuentas verificadas desde el inicio del directo (${hm(j.start)}). Los más recientes, arriba.`
+      : `${msgs.length} mensaje${msgs.length === 1 ? '' : 's'} de cuentas verificadas en el directo del ${new Date(j.start).toLocaleDateString('es-ES',{weekday:'long', day:'numeric', month:'long'})}, ${hm(j.start)}–${hm(j.end)}. En orden.`;
+  } catch (e) { $('vipNote').textContent = 'No se pudieron cargar los mensajes: ' + e.message; next = 0; }
+  finally { if (vipCur === cur && next) vipTimer = setTimeout(loadVips, next); }
 }
 function openVips(set, from){
   if (!set) return;
@@ -466,12 +478,12 @@ function openVips(set, from){
   $('vipWho').innerHTML = ''; $('vipList').innerHTML = ''; $('vipNote').textContent = 'Cargando…';
   $('vipDlg').returnFocus = from;
   $('vipDlg').showModal();
-  loadVips();
-  clearInterval(vipTimer); vipTimer = setInterval(loadVips, 20000); // se actualiza mientras está abierto
+  clearTimeout(vipTimer);
+  loadVips(); // se va actualizando sola mientras está abierta (más a menudo mientras revisa un VOD)
 }
 $('vipClose').onclick = () => $('vipDlg').close();
 $('vipDlg').addEventListener('click', (e) => { if (e.target === $('vipDlg')) $('vipDlg').close(); });
-$('vipDlg').addEventListener('close', () => { vipCur = null; clearInterval(vipTimer); $('vipDlg').returnFocus?.focus(); });
+$('vipDlg').addEventListener('close', () => { vipCur = null; clearTimeout(vipTimer); $('vipDlg').returnFocus?.focus(); });
 
 // ---------- editor de canales ----------
 let edit = [];
