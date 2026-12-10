@@ -1,6 +1,6 @@
 # Twitch Plus
 
-Repositorio `twitch-plus` (antes se llamaba «Parrilla Twitch»). Web local para ver los VODs de unos canales de Twitch como una parrilla de programación de TV. El usuario habla español: responde siempre en español.
+Repositorio `twitch-plus` en GitHub (https://github.com/urisan23/twitch-plus, rama `main`) (antes se llamaba «Parrilla Twitch»). Web local para ver los VODs de unos canales de Twitch como una parrilla de programación de TV. El usuario habla español: responde siempre en español.
 
 ## Estructura
 
