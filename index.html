@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twitch Plus</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: guía de TV de madrugada, útil y directa.
+   IDEA: la parrilla de programación de una revista de TV / EPG de un decodificador.
+   PICTURE: la propia parrilla: canales a la izquierda, horas arriba, programas como bloques de color por juego.
+   COLOUR and TYPE: fondo azul noche de EPG, morado Twitch como acento, un color por categoría; Archivo estrecha para rótulos.
+   LAYOUT: barra de control arriba, parrilla a pantalla completa con cabeceras fijas. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f4f3f8,#0d0f1c);--panel:light-dark(#ffffff,#151829);--line:light-dark(#dddbe6,#262a40);
+  --ink:light-dark(#16141f,#eceaf5);--mute:light-dark(#686478,#9a97ad);--acc:#9146ff;--live:#eb0400;
+  --chw:176px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Archivo,system-ui,sans-serif;overflow-x:clip;height:100vh;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:14px max(2vw,12px);border-bottom:1px solid var(--line);background:var(--panel)}
+h1{margin:0;font-size:26px;font-stretch:75%;font-weight:800;letter-spacing:-.01em;line-height:1}
+h1 b{color:var(--acc)}
+.grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+button,input[type=date],select{font:inherit;font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:38px;padding:0 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tabs button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+#dayLabel{font-weight:700;font-stretch:85%;font-size:18px;min-width:15ch;text-align:center;text-transform:capitalize}
+.meta{margin-left:auto;color:var(--mute);font-size:13px}
+main{flex:1;overflow:auto;position:relative}
+.msg{padding:40px;color:var(--mute);max-width:640px}
+.msg code{background:var(--panel);padding:2px 6px;border-radius:4px}
+
+/* ---- vista día ---- */
+.guide{position:relative;width:max-content;min-width:100%}
+.hrow,.row{display:flex}
+.hrow{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
+.ch{position:sticky;left:0;z-index:4;width:var(--chw);flex:none;display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--panel);border-right:1px solid var(--line);text-decoration:none;color:inherit}
+.hrow .ch{z-index:6;font-size:13px;color:var(--mute)}
+.ch img,.ch .av{width:36px;height:36px;border-radius:50%;flex:none;background:var(--line);display:grid;place-items:center;font-weight:800;color:#fff}
+.ch .nm{font-weight:700;font-stretch:85%;font-size:16px;line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch small{display:block;color:var(--mute);font-size:12px}
+.live{color:var(--live)!important;font-weight:700}
+.ticks{position:relative;height:34px;flex:none}
+.tick{position:absolute;top:0;bottom:0;border-left:1px solid var(--line);padding:8px 0 0 6px;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap}
+.lane{position:relative;height:92px;flex:none;border-bottom:1px solid var(--line);
+  background-image:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px var(--hw))}
+.row:nth-child(even) .lane{background-color:light-dark(#efeef5,#11142380)}
+.empty{position:sticky;left:calc(var(--chw) + 12px);display:inline-block;margin:36px 0 0 12px;color:var(--mute);font-size:13px;font-style:italic}
+.stream{position:absolute;top:6px;bottom:6px;border-radius:8px;overflow:hidden;background:light-dark(#d8d4e6,#22263b);box-shadow:0 1px 0 #0003}
+.stitle{display:block;height:22px;padding:3px 8px;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);text-decoration:none;background:light-dark(#c9c4dc,#2c3150)}
+.stitle:hover{text-decoration:underline}
+.seg{position:absolute;top:22px;bottom:0;display:flex;gap:7px;align-items:center;padding:4px 7px;background:var(--c);color:#fff;text-decoration:none;border-left:2px solid #0004;overflow:hidden;transition:filter .15s}
+.seg.first{border-left:0}
+.seg:hover{filter:brightness(1.18)}
+.seg img{height:46px;width:auto;border-radius:3px;flex:none;box-shadow:0 1px 3px #0006}
+.seg .t{overflow:hidden;line-height:1.15}
+.seg .g{display:block;font-weight:700;font-stretch:85%;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg .h{display:block;font-size:12px;opacity:.85;font-variant-numeric:tabular-nums;white-space:nowrap}
+.now{position:absolute;top:0;bottom:0;width:2px;background:var(--live);z-index:3;pointer-events:none}
+.now::before{content:"";position:absolute;top:-1px;left:-4px;width:10px;height:10px;border-radius:50%;background:var(--live)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:12px max(2vw,12px);font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+
+/* ---- vista 2 semanas ---- */
+table.wk{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
+.wk th,.wk td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:0}
+.wk thead th{position:sticky;top:0;z-index:5;background:var(--panel);font-size:13px;font-weight:700;padding:8px 6px;text-align:center;white-space:nowrap;text-transform:capitalize}
+.wk thead th.today{color:var(--acc)}
+.wk th.chc{position:sticky;left:0;z-index:6;background:var(--panel)}
+.wk tbody th{position:sticky;left:0;z-index:4;background:var(--panel);text-align:left}
+.wk tbody th .ch{position:static;border:0}
+.cell{display:block;width:104px;height:74px;padding:8px;text-align:left;border:0;border-radius:0;background:transparent;font-size:12px}
+.cell:hover{background:light-dark(#ebe6fb,#1f2240)}
+.cell.on{background:light-dark(#faf9fd,#171a2e)}
+td.today .cell{box-shadow:inset 0 0 0 2px var(--acc)}
+.strip{position:relative;height:12px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:6px}
+.strip span{position:absolute;top:0;bottom:0;background:var(--c)}
+.cell b{display:block;font-size:14px;font-variant-numeric:tabular-nums}
+.cell em{display:block;font-style:normal;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tot{padding:8px 12px!important;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+/* ---- editor de canales ---- */
+dialog{width:min(560px,94vw);max-height:88vh;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);box-shadow:0 20px 60px #0008}
+dialog::backdrop{background:#05061099}
+dialog form{display:flex;flex-direction:column;max-height:88vh}
+dialog h2{margin:0;padding:16px 20px 4px;font-size:22px;font-stretch:80%;font-weight:800}
+.hint{margin:0;padding:0 20px 12px;color:var(--mute);font-size:13px}
+#chList{list-style:none;margin:0;padding:0 20px;overflow:auto;flex:1;counter-reset:n}
+#chList li{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);counter-increment:n}
+#chList li::before{content:counter(n);width:2ch;text-align:right;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+#chList .nm{flex:1;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chList .nm a{color:inherit;text-decoration:none}#chList .nm a:hover{text-decoration:underline}
+#chList button{min-height:32px;padding:0 9px}
+#chList button:disabled{opacity:.35;cursor:default;border-color:var(--line)}
+#chList .col{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--mute);cursor:pointer}
+#chList input[type=color]{width:30px;height:26px;padding:0;border:1px solid var(--line);border-radius:5px;background:none;cursor:pointer}
+#chList input[type=color]:disabled{opacity:.3;cursor:default}
+.add{display:flex;gap:8px;padding:14px 20px 0}
+.add input{flex:1;font:inherit;font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:38px;padding:0 12px}
+.err{margin:0;padding:8px 20px 0;color:var(--live);font-size:13px;min-height:1.4em}
+.acts{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+@media(max-width:600px){:root{--chw:118px}.ch img,.ch .av{width:28px;height:28px}.ch .nm{font-size:14px}.meta{margin-left:0;width:100%}h1{font-size:22px}}
+@media(prefers-reduced-motion:reduce){.seg{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Twitch <b>Plus</b></h1>
+  <div class="grp tabs" role="group" aria-label="Vista">
+    <button id="vDay" aria-pressed="true">Día</button>
+    <button id="vWeeks" aria-pressed="false">Últimas 2 semanas</button>
+  </div>
+  <div class="grp" id="dayNav">
+    <button id="prev" aria-label="Día anterior">‹</button>
+    <span id="dayLabel"></span>
+    <button id="next" aria-label="Día siguiente">›</button>
+    <button id="today">Hoy</button>
+    <input type="date" id="pick" aria-label="Elegir fecha">
+    <select id="zoom" aria-label="Zoom">
+      <option value="70">Zoom −</option><option value="120" selected>Zoom normal</option><option value="200">Zoom +</option>
+    </select>
+  </div>
+  <button id="refresh">Actualizar</button>
+  <button id="editCh">Canales</button>
+  <span class="meta" id="meta">Cargando…</span>
+</header>
+<main id="main"><p class="msg">Cargando datos de Twitch…</p></main>
+<dialog id="chDlg" aria-labelledby="chTitle">
+  <form method="dialog" id="chForm">
+    <h2 id="chTitle">Canales</h2>
+    <p class="hint">Este orden se usa en la vista de 2 semanas y para los canales sin directos. El color propio solo se ve cuando el canal no tiene foto.</p>
+    <ol id="chList"></ol>
+    <div class="add">
+      <input id="chNew" placeholder="Enlace o nombre: twitch.tv/ibai, ibai…" aria-label="Canales para añadir (puedes pegar varios)" autocomplete="off">
+      <button type="button" id="chAdd">Añadir</button>
+    </div>
+    <p class="err" id="chErr" role="alert"></p>
+    <div class="acts">
+      <button type="button" id="chCancel">Cancelar</button>
+      <button type="button" id="chSave" class="pri">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HOUR = 3600000;
+const PALETTE = ['#7b3fe4','#d1495b','#0f8b8d','#c27c0e','#2f6fd6','#b5179e','#2e8b57','#8d5a97','#00798c','#a4532a','#5160c4','#c0392b','#3d7a3a','#6d4c9f'];
+const FIXED = {'just chatting':'#5d5674','charlando':'#5d5674'};
+const DAY_H = 4; // el «día» va de las 4:00 a las 4:00 del día siguiente
+let data = null, view = 'day', day = logicalToday(), pxh = 120;
+try { pxh = +localStorage.getItem('pxh') || 120; $('zoom').value = String(pxh); } catch (e) {}
+
+function logicalToday(){ return startOfDay(new Date(Date.now() - DAY_H*HOUR)); }
+function dayStart(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate(), DAY_H).getTime(); }
+function startOfDay(d){ const x = new Date(d); x.setHours(0,0,0,0); return x; }
+function addDays(d,n){ return new Date(d.getFullYear(), d.getMonth(), d.getDate()+n); }
+function ymd(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function fromYmd(s){ const [y,m,dd] = s.split('-').map(Number); return new Date(y, m-1, dd); }
+function hm(ms){ const d = new Date(ms); return d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}); }
+function dur(sec){ sec = Math.round(sec); const h = Math.floor(sec/3600), m = Math.floor(sec%3600/60); return h ? `${h}h ${String(m).padStart(2,'0')}m` : `${m}m`; }
+function tParam(sec){ sec = Math.floor(sec); return `${Math.floor(sec/3600)}h${Math.floor(sec%3600/60)}m${sec%60}s`; }
+function gameColor(name){
+  const k = String(name||'').toLowerCase();
+  if (FIXED[k]) return FIXED[k];
+  let h = 0; for (const c of k) h = (h*31 + c.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+function initials(n){ return esc(String(n||'?').slice(0,2).toUpperCase()); }
+function avatar(ch){ return ch.avatar ? `<img src="${esc(ch.avatar)}" alt="">` : `<span class="av" style="background:${esc(ch.color||'#9146ff')}">${initials(ch.displayName)}</span>`; }
+
+// Segmentos absolutos de un canal recortados a [a,b)
+function pieces(ch, a, b){
+  const out = [];
+  for (const v of ch.videos || []) {
+    const vs = new Date(v.start).getTime(), ve = vs + v.length*1000;
+    if (ve <= a || vs >= b) continue;
+    const segs = v.segments.map(s => {
+      const s0 = vs + s.offset*1000, s1 = s0 + s.duration*1000;
+      return { v, s, s0, s1, c0: Math.max(s0,a), c1: Math.min(s1,b) };
+    }).filter(p => p.c1 > p.c0);
+    out.push({ v, vs, ve, c0: Math.max(vs,a), c1: Math.min(ve,b), segs });
+  }
+  return out.sort((x,y) => x.vs - y.vs);
+}
+
+// ---------- vista día ----------
+function renderDay(){
+  const a = dayStart(day), b = dayStart(addDays(day,1)), now = Date.now();
+  $('dayLabel').textContent = day.toLocaleDateString('es-ES',{weekday:'long', day:'numeric', month:'short'});
+  $('pick').value = ymd(day);
+  // Rango visible: de 1-2 h antes del primer directo a 1-2 h después del último
+  const all = data.channels.map(ch => pieces(ch, a, b));
+  // DH: horas reales del día (23 o 25 en los cambios de hora)
+  const DH = Math.round((b-a)/HOUR);
+  let lo = Infinity, hi = -Infinity;
+  for (const ps of all) for (const p of ps) { lo = Math.min(lo, p.c0); hi = Math.max(hi, p.c1); }
+  // En el día de hoy, el rango incluye la hora actual, para que siempre se vea la línea roja
+  if (lo < Infinity && now >= a && now < b) { lo = Math.min(lo, now); hi = Math.max(hi, now); }
+  let h0 = 0, h1 = DH;
+  if (lo < Infinity) { h0 = Math.max(0, Math.floor((lo-a)/HOUR) - 1); h1 = Math.min(DH, Math.ceil((hi-a)/HOUR) + 1); }
+  const o = a + h0*HOUR, oEnd = a + h1*HOUR;
+  const chw = $('main').querySelector('.ch')?.offsetWidth || parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chw')) || 176;
+  const P = Math.max(pxh, ($('main').clientWidth - chw - 2) / (h1-h0)); // si sobra espacio, se estira
+  const W = (h1-h0)*P, games = new Map();
+  const ticks = Array.from({length:h1-h0}, (_,i) => `<div class="tick" style="left:${i*P}px">${String(new Date(o + i*HOUR).getHours()).padStart(2,'0')}:00</div>`).join('');
+  // Orden: por hora del primer directo del día; los canales sin VOD, al final
+  const order = data.channels.map((ch, ci) => ci)
+    .sort((x, y) => ((all[x][0]?.c0 ?? Infinity) - (all[y][0]?.c0 ?? Infinity)) || x - y);
+  const rows = order.map(ci => {
+    const ch = data.channels[ci], ps = all[ci];
+    const blocks = ps.map(p => {
+      const left = (p.c0-o)/HOUR*P, width = Math.max(4,(p.c1-p.c0)/HOUR*P);
+      const cont = p.vs < a ? '↤ ' : '', more = p.ve > b ? ' ↦' : '';
+      const segs = p.segs.map((q, qi) => {
+        const name = q.s.game ? q.s.game.name : 'Sin categoría';
+        const col = gameColor(name); games.set(name, col);
+        const l = (q.c0-p.c0)/HOUR*P, w = (q.c1-q.c0)/HOUR*P;
+        const href = `${q.v.url}?t=${tParam((q.c0 - p.vs)/1000)}`;
+        const tip = `${name}\n${hm(q.s0)}–${hm(q.s1)} (${dur((q.s1-q.s0)/1000)})\n${q.v.title}`;
+        const img = q.s.game && q.s.game.box && w > 120 ? `<img src="${esc(q.s.game.box)}" alt="">` : '';
+        return `<a class="seg${qi ? '' : ' first'}" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(tip)}" style="left:${l}px;width:${w}px;--c:${col}">${img}<span class="t">${w>34?`<span class="g">${esc(name)}</span>`:''}${w>70?`<span class="h">${hm(q.s0)}–${hm(q.s1)}</span>`:''}</span></a>`;
+      }).join('');
+      const tip = `${p.v.title}\n${new Date(p.vs).toLocaleString('es-ES')} · ${dur(p.v.length)}`;
+      return `<div class="stream" style="left:${left}px;width:${width}px"><a class="stitle" href="${esc(p.v.url)}?t=${tParam((p.c0-p.vs)/1000)}" target="_blank" rel="noopener" title="${esc(tip)}">${cont}${esc(p.v.title)}${more}</a>${segs}</div>`;
+    }).join('');
+    const nowLine = now >= o && now < oEnd ? `<div class="now" style="left:${(now-o)/HOUR*P}px"></div>` : '';
+    const empty = ch.error ? `<span class="empty">Error: ${esc(ch.error)}</span>` : (!ps.length ? `<span class="empty">Sin directos este día</span>` : '');
+    return `<div class="row"><a class="ch" href="${esc(ch.url)}" target="_blank" rel="noopener">${avatar(ch)}<span><span class="nm">${esc(ch.displayName)}</span>${ch.live?'<small class="live">● En directo</small>':`<small>${(ch.videos||[]).length} VODs</small>`}</span></a><div class="lane" style="width:${W}px;--hw:${P}px">${blocks}${nowLine}${empty}</div></div>`;
+  }).join('');
+  const legend = [...games].sort((x,y)=>x[0].localeCompare(y[0])).map(([n,c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('');
+  $('main').innerHTML = `<div class="guide"><div class="hrow"><div class="ch">Canal</div><div class="ticks" style="width:${W}px">${ticks}</div></div>${rows}</div>${legend?`<div class="legend">${legend}</div>`:''}`;
+  $('main').scrollLeft = now >= o && now < oEnd ? Math.max(0, (now - 2*HOUR - o)/HOUR*P) : 0;
+}
+
+// ---------- vista 2 semanas ----------
+function renderWeeks(){
+  const today = logicalToday();
+  const days = Array.from({length: data.days || 14}, (_,i) => addDays(today, i - (data.days||14) + 1));
+  const head = days.map(d => `<th class="${+d===+today?'today':''}">${esc(d.toLocaleDateString('es-ES',{weekday:'short', day:'numeric'}))}</th>`).join('');
+  const rows = data.channels.map(ch => {
+    let total = 0;
+    const cells = days.map(d => {
+      const a = dayStart(d), b = dayStart(addDays(d,1)), DH = (b-a)/HOUR;
+      const ps = pieces(ch, a, b);
+      const byGame = new Map(); let sec = 0;
+      const spans = ps.flatMap(p => p.segs.map(q => {
+        const name = q.s.game ? q.s.game.name : 'Sin categoría';
+        const s = (q.c1-q.c0)/1000; sec += s; byGame.set(name, (byGame.get(name)||0) + s);
+        return `<span style="left:${(q.c0-a)/HOUR/DH*100}%;width:${Math.max(.8,(q.c1-q.c0)/HOUR/DH*100)}%;--c:${gameColor(name)}"></span>`;
+      })).join('');
+      total += sec;
+      const top = [...byGame].sort((x,y)=>y[1]-x[1]).map(x=>x[0]);
+      const label = `${ch.displayName}, ${d.toLocaleDateString('es-ES')}: ${sec ? dur(sec) + ' — ' + top.join(', ') : 'sin directo'}`;
+      return `<td class="${+d===+today?'today':''}"><button class="cell ${sec?'on':''}" data-day="${ymd(d)}" title="${esc(label)}" aria-label="${esc(label)}"><div class="strip">${spans}</div>${sec?`<b>${dur(sec)}</b><em>${esc(top[0])}${top.length>1?` +${top.length-1}`:''}</em>`:'<em>—</em>'}</button></td>`;
+    }).join('');
+    return `<tr><th><a class="ch" href="${esc(ch.url)}" target="_blank" rel="noopener">${avatar(ch)}<span><span class="nm">${esc(ch.displayName)}</span>${ch.live?'<small class="live">● En directo</small>':''}${ch.error?`<small>Error</small>`:''}</span></a></th>${cells}<td class="tot">${total?dur(total):'—'}</td></tr>`;
+  }).join('');
+  $('main').innerHTML = `<table class="wk"><thead><tr><th class="chc">Canal</th>${head}<th>Total</th></tr></thead><tbody>${rows}</tbody></table><div class="legend">Cada franja representa el día de 4:00 a 4:00, coloreada por categoría. Haz clic en una celda para abrir ese día en la parrilla.</div>`;
+  $('main').scrollLeft = $('main').scrollWidth;
+}
+
+function render(){
+  $('vDay').setAttribute('aria-pressed', view === 'day');
+  $('vWeeks').setAttribute('aria-pressed', view === 'weeks');
+  $('dayNav').style.display = view === 'day' ? '' : 'none';
+  if (!data) return;
+  view === 'day' ? renderDay() : renderWeeks();
+}
+function setHash(){ const h = view === 'weeks' ? 'semanas' : 'd' + ymd(day); if (location.hash !== '#'+h) history.replaceState(null, '', '#'+h); }
+function readHash(){
+  const h = location.hash.slice(1);
+  if (h === 'semanas') view = 'weeks';
+  else if (/^d\d{4}-\d{2}-\d{2}$/.test(h)) { view = 'day'; day = fromYmd(h.slice(1)); }
+}
+function go(fn){ fn(); setHash(); render(); }
+
+async function load(refresh){
+  $('meta').textContent = 'Cargando…';
+  try {
+    const r = await fetch('/api/schedule' + (refresh ? '?refresh=1' : ''));
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    data = j;
+    const n = j.channels.reduce((s,c)=>s+(c.videos||[]).length,0);
+    $('meta').textContent = `${j.source==='demo'?'DATOS DE EJEMPLO · ':''}${j.channels.length} canales · ${n} VODs · actualizado ${hm(j.generatedAt)}`;
+    render();
+  } catch (e) {
+    $('meta').textContent = 'Error al cargar';
+    $('main').innerHTML = `<div class="msg"><p><strong>No se pudieron cargar los datos.</strong></p><p>${esc(e.message)}</p><p>Comprueba que has abierto la página desde el servidor (<code>node server.js</code> → <code>http://localhost:5173</code>) y no haciendo doble clic en el archivo.</p></div>`;
+  }
+}
+
+$('vDay').onclick = () => go(() => view = 'day');
+$('vWeeks').onclick = () => go(() => view = 'weeks');
+$('prev').onclick = () => go(() => day = addDays(day,-1));
+$('next').onclick = () => go(() => day = addDays(day,1));
+$('today').onclick = () => go(() => day = logicalToday());
+$('pick').onchange = (e) => { if (e.target.value) go(() => day = fromYmd(e.target.value)); };
+$('zoom').onchange = (e) => { pxh = +e.target.value; try { localStorage.setItem('pxh', pxh); } catch (err) {} render(); };
+$('refresh').onclick = () => load(true);
+$('main').addEventListener('click', (e) => {
+  const c = e.target.closest('.cell'); if (c) go(() => { view = 'day'; day = fromYmd(c.dataset.day); });
+});
+document.addEventListener('keydown', (e) => {
+  if (view !== 'day' || $('chDlg').open || e.target.matches('input,select')) return;
+  if (e.key === 'ArrowLeft' && e.altKey) $('prev').click();
+  if (e.key === 'ArrowRight' && e.altKey) $('next').click();
+});
+window.addEventListener('hashchange', () => { readHash(); render(); });
+
+// ---------- editor de canales ----------
+let edit = [];
+const loginOf = (s) => { const m = String(s).match(/twitch\.tv\/([A-Za-z0-9_]+)/i); return (m ? m[1] : String(s)).trim().replace(/^@/, '').toLowerCase(); };
+function chErr(msg){ $('chErr').textContent = msg || ''; }
+function renderEdit(){
+  $('chList').innerHTML = edit.map((c, i) => `<li data-i="${i}">
+    <span class="nm"><a href="https://www.twitch.tv/${esc(c.login)}" target="_blank" rel="noopener">${esc(c.login)}</a></span>
+    <label class="col" title="Color propio"><input type="checkbox" data-act="usecol" ${c.color?'checked':''} aria-label="Color propio para ${esc(c.login)}"><input type="color" data-act="color" value="${esc(c.color||'#9146ff')}" ${c.color?'':'disabled'} aria-label="Color de ${esc(c.login)}"></label>
+    <button type="button" data-act="up" aria-label="Subir ${esc(c.login)}" ${i?'':'disabled'}>↑</button>
+    <button type="button" data-act="down" aria-label="Bajar ${esc(c.login)}" ${i<edit.length-1?'':'disabled'}>↓</button>
+    <button type="button" data-act="del" aria-label="Quitar ${esc(c.login)}">✕</button></li>`).join('')
+    || '<li><span class="nm" style="font-weight:400;color:var(--mute)">No hay canales. Añade alguno abajo.</span></li>';
+}
+async function openEditor(){
+  chErr(''); $('chNew').value = '';
+  try {
+    const r = await fetch('/api/channels'); const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    edit = j.map(c => ({ login: c.login, color: c.color || null }));
+  } catch (e) {
+    edit = (data?.channels || []).map(c => ({ login: c.login, color: null }));
+    chErr('No se pudo leer channels.json: ' + e.message);
+  }
+  renderEdit(); $('chDlg').showModal();
+}
+function addChannels(){
+  const parts = $('chNew').value.split(/[\s,;]+/).filter(Boolean);
+  const bad = [], dup = [];
+  for (const p of parts) {
+    const login = loginOf(p);
+    if (!/^[a-z0-9_]{1,25}$/.test(login)) bad.push(p);
+    else if (edit.some(c => c.login === login)) dup.push(login);
+    else edit.push({ login, color: null });
+  }
+  chErr([bad.length ? `No parece un canal: ${bad.join(', ')}` : '', dup.length ? `Ya estaba: ${dup.join(', ')}` : ''].filter(Boolean).join(' · '));
+  $('chNew').value = bad.join(' ');
+  renderEdit(); $('chList').scrollTop = $('chList').scrollHeight; $('chNew').focus();
+}
+$('chList').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const i = +b.closest('li').dataset.i, act = b.dataset.act;
+  chErr('');
+  if (act === 'del') edit.splice(i, 1);
+  if (act === 'up' && i > 0) [edit[i-1], edit[i]] = [edit[i], edit[i-1]];
+  if (act === 'down' && i < edit.length-1) [edit[i+1], edit[i]] = [edit[i], edit[i+1]];
+  renderEdit();
+  const li = $('chList').children[act === 'up' ? i-1 : act === 'down' ? i+1 : Math.min(i, edit.length-1)];
+  li?.querySelector(`[data-act="${act === 'del' ? 'del' : act}"]:not(:disabled)`)?.focus(); // conserva el foco del teclado
+});
+$('chList').addEventListener('input', (e) => {
+  const t = e.target, li = t.closest('li'); if (!li) return;
+  const c = edit[+li.dataset.i];
+  if (t.dataset.act === 'usecol') { const col = li.querySelector('[data-act=color]'); col.disabled = !t.checked; c.color = t.checked ? col.value : null; }
+  if (t.dataset.act === 'color') c.color = t.value;
+});
+$('chAdd').onclick = addChannels;
+$('chNew').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addChannels(); } });
+$('chCancel').onclick = () => $('chDlg').close();
+$('chSave').onclick = async () => {
+  if ($('chNew').value.trim()) addChannels(); // lo escrito y no añadido también cuenta
+  if ($('chErr').textContent && $('chNew').value.trim()) return;
+  $('chSave').disabled = true; chErr('');
+  try {
+    const r = await fetch('/api/channels', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(edit) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    $('chDlg').close();
+    load(true);
+  } catch (e) { chErr('No se pudo guardar: ' + e.message); }
+  finally { $('chSave').disabled = false; }
+};
+$('editCh').onclick = openEditor;
+
+readHash(); render(); load(true); // datos frescos cada vez que se abre la página
+setInterval(() => { if (view === 'day') render(); }, 5*60*1000);
+}
+</script>
+</body>
+</html>

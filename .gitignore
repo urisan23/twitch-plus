@@ -1,0 +1,4 @@
+# Temporal al guardar canales desde la web
+channels.json.tmp
+node_modules/
+.claude/settings.local.json
